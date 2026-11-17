@@ -191,6 +191,16 @@
     "reschedule-bilan-none-eligible": "Δεν βρέθηκαν κάρτες με μεταγενέστερη ημερομηνία (%{count} εξετάστηκαν).",
     "reschedule-bilan-done": "Ολοκληρώθηκε: %{count} κάρτες ενημερώθηκαν σε %{seconds}s.\n0 νέες κάρτες σήμερα. Αναίρεση με Ctrl+Z.",
     "reschedule-bilan-cancelled": "Ο επαναπρογραμματισμός ακυρώθηκε. Καμία κάρτα δεν τροποποιήθηκε.",
-    "reschedule-bilan-calculating": "Υπολογισμός προεπισκόπησης FSRS..."
+    "reschedule-bilan-calculating": "Υπολογισμός προεπισκόπησης FSRS...",
+    "reschedule-bilan-all-decks": "Όλες οι τράπουλες",
+    "reschedule-bilan-rule-desc-standard": "Όλες οι επιλέξιμες κάρτες επανάληψης θα ενημερωθούν στο νέο πρόγραμμα FSRS (συμπεριλαμβανομένων των καρτών που μεταφέρονται για σήμερα).",
+    "reschedule-bilan-eligible-total-standard": "Κάρτες προς επαναπρογραμματισμό",
+    "reschedule-bilan-pulled-closer": "Μελλοντικές κάρτες που ήρθαν πιο κοντά (παραμένουν στο μέλλον)",
+    "reschedule-bilan-added-today": "Μελλοντικές κάρτες που μεταφέρθηκαν για σήμερα",
+    "reschedule-bilan-kept-today-rescheduled": "Κάρτες για σήμερα που ενημερώθηκαν (παραμένουν για σήμερα)",
+    "reschedule-bilan-unchanged-total": "Αμετάβλητες κάρτες (ίδια ημερομηνία ή εντός ορίου)",
+    "reschedule-bilan-impact-added-count": "Κάρτες που προστέθηκαν στη σημερινή ουρά: %{count}",
+    "reschedule-bilan-impact-queue-increased": "Σημερινή ουρά επαναλήψεων: %{before} -> %{after} (+%{diff} κάρτες)",
+    "reschedule-bilan-none-eligible-standard": "Καμία κάρτα δεν χρειάζεται επαναπρογραμματισμό με τις τρέχουσες παραμέτρους (εξετάστηκαν %{count} κάρτες)."
   }
 }

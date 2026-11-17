@@ -192,6 +192,16 @@
     "reschedule-bilan-none-eligible": "Aucune carte n'a une échéance plus éloignée avec les paramètres actuels (%{count} cartes examinées).",
     "reschedule-bilan-done": "Replanification terminée : %{count} cartes mises à jour en %{seconds}s.\n0 carte ajoutée aujourd'hui. Annulable avec Ctrl+Z.",
     "reschedule-bilan-cancelled": "Replanification annulée. Aucune carte n'a été modifiée.",
-    "reschedule-bilan-calculating": "Calcul du bilan prévisionnel FSRS..."
+    "reschedule-bilan-calculating": "Calcul du bilan prévisionnel FSRS...",
+    "reschedule-bilan-all-decks": "Toute la collection",
+    "reschedule-bilan-rule-desc-standard": "Toutes les cartes de révision éligibles recevront leur nouvelle planification FSRS (y compris les cartes rapprochées à aujourd'hui).",
+    "reschedule-bilan-eligible-total-standard": "Cartes à replanifier",
+    "reschedule-bilan-pulled-closer": "Cartes futures rapprochées (toujours dans le futur)",
+    "reschedule-bilan-added-today": "Cartes futures rapprochées à aujourd'hui",
+    "reschedule-bilan-kept-today-rescheduled": "Cartes dues aujourd'hui mises à jour (toujours dues aujourd'hui)",
+    "reschedule-bilan-unchanged-total": "Cartes inchangées (même échéance ou dans le seuil)",
+    "reschedule-bilan-impact-added-count": "Cartes ajoutées à la file d'aujourd'hui : %{count}",
+    "reschedule-bilan-impact-queue-increased": "File d'aujourd'hui : %{before} -> %{after} (+%{diff} cartes)",
+    "reschedule-bilan-none-eligible-standard": "Aucune carte n'a besoin d'être replanifiée avec les paramètres actuels (%{count} cartes examinées)."
   }
 }

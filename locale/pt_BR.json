@@ -82,6 +82,16 @@
     "reschedule-bilan-none-eligible": "Nenhum cartão tem vencimento mais distante com os parâmetros atuais (%{count} cartões examinados).",
     "reschedule-bilan-done": "Reagendamento concluído: %{count} cartões atualizados em %{seconds}s.\n0 cartões adicionados hoje. Desfazível com Ctrl+Z.",
     "reschedule-bilan-cancelled": "Reagendamento cancelado. Nenhum cartão foi modificado.",
-    "reschedule-bilan-calculating": "Calculando resumo prévio do FSRS..."
+    "reschedule-bilan-calculating": "Calculando resumo prévio do FSRS...",
+    "reschedule-bilan-all-decks": "Todos os baralhos",
+    "reschedule-bilan-rule-desc-standard": "Todos os cartões de revisão elegíveis serão atualizados para o novo cronograma FSRS (incluindo cartões antecipados para hoje).",
+    "reschedule-bilan-eligible-total-standard": "Cartões a serem reagendados",
+    "reschedule-bilan-pulled-closer": "Cartões futuros antecipados (ainda no futuro)",
+    "reschedule-bilan-added-today": "Cartões futuros antecipados para hoje",
+    "reschedule-bilan-kept-today-rescheduled": "Cartões de hoje atualizados (ainda para hoje)",
+    "reschedule-bilan-unchanged-total": "Cartões inalterados (mesma data ou dentro do limite)",
+    "reschedule-bilan-impact-added-count": "Cartões adicionados à fila de hoje: %{count}",
+    "reschedule-bilan-impact-queue-increased": "Fila de revisão de hoje: %{before} -> %{after} (+%{diff} cartões)",
+    "reschedule-bilan-none-eligible-standard": "Nenhum cartão precisa ser reagendado com os parâmetros atuais (%{count} cartões examinados)."
   }
 }

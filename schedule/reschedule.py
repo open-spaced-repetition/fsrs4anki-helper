@@ -269,6 +269,15 @@ def reschedule(
         tooltip(t("enable-fsrs-warning"))
         return None
 
+    if not auto_reschedule and not apply_easy_days and not easy_specific_due_dates:
+        return run_reschedule_with_bilan(
+            did=did,
+            recent=recent,
+            filter_flag=filter_flag,
+            filtered_cids=filtered_cids,
+            skip_due_today=skip_due_today,
+        )
+
     start_time = time.time()
 
     def on_done(future):
@@ -347,9 +356,16 @@ class RescheduleBilanDialog(QDialog):
         rule_layout.setContentsMargins(6, 6, 6, 6)
         rule_layout.setSpacing(3)
 
+        skip_due_today = self.stats.get("skip_due_today", True)
         rule_title = QLabel(t("reschedule-bilan-rule-title"))
         rule_title.setStyleSheet("font-weight: 600; font-size: 11px;")
-        rule_text = QLabel(t("reschedule-bilan-rule-desc"))
+        rule_desc_key = (
+            "reschedule-bilan-rule-desc"
+            if skip_due_today
+            else "reschedule-bilan-rule-desc-standard"
+        )
+        rule_text = QLabel(t(rule_desc_key))
+        rule_text.setWordWrap(True)
         rule_text.setStyleSheet("font-size: 11px; line-height: 1.3;")
         rule_layout.addWidget(rule_title)
         rule_layout.addWidget(rule_text)
@@ -383,13 +399,34 @@ class RescheduleBilanDialog(QDialog):
             metrics_layout.addLayout(row)
 
         add_metric_row(t("reschedule-bilan-total-examined"), self.stats["total_cnt"], is_bold=True)
-        add_metric_row(t("reschedule-bilan-eligible-total"), self.stats["rescheduled_total"], is_bold=True)
-        add_metric_row(t("reschedule-bilan-future-pushed"), self.stats["future_pushed"], indent=True)
-        add_metric_row(t("reschedule-bilan-today-postponed"), self.stats["today_postponed"], indent=True)
+        if skip_due_today:
+            add_metric_row(t("reschedule-bilan-eligible-total"), self.stats["rescheduled_total"], is_bold=True)
+            add_metric_row(t("reschedule-bilan-future-pushed"), self.stats["future_pushed"], indent=True)
+            add_metric_row(t("reschedule-bilan-today-postponed"), self.stats["today_postponed"], indent=True)
 
-        add_metric_row(t("reschedule-bilan-preserved-total"), self.stats["preserved_total"], is_bold=True)
-        add_metric_row(t("reschedule-bilan-preserved-closer"), self.stats["preserved_closer"], indent=True)
-        add_metric_row(t("reschedule-bilan-preserved-today"), self.stats["preserved_today"], indent=True)
+            add_metric_row(t("reschedule-bilan-preserved-total"), self.stats["preserved_total"], is_bold=True)
+            add_metric_row(t("reschedule-bilan-preserved-closer"), self.stats["preserved_closer"], indent=True)
+            add_metric_row(t("reschedule-bilan-preserved-today"), self.stats["preserved_today"], indent=True)
+        else:
+            add_metric_row(
+                t("reschedule-bilan-eligible-total-standard"),
+                self.stats["rescheduled_total"],
+                is_bold=True,
+            )
+            add_metric_row(t("reschedule-bilan-future-pushed"), self.stats["future_pushed"], indent=True)
+            add_metric_row(t("reschedule-bilan-today-postponed"), self.stats["today_postponed"], indent=True)
+            add_metric_row(t("reschedule-bilan-pulled-closer"), self.stats["pulled_closer"], indent=True)
+            add_metric_row(t("reschedule-bilan-added-today"), self.stats["added_today"], indent=True)
+            add_metric_row(
+                t("reschedule-bilan-kept-today-rescheduled"),
+                self.stats["kept_today_rescheduled"],
+                indent=True,
+            )
+            add_metric_row(
+                t("reschedule-bilan-unchanged-total"),
+                self.stats["unchanged_total"],
+                is_bold=True,
+            )
 
         layout.addWidget(metrics_frame)
 
@@ -407,20 +444,37 @@ class RescheduleBilanDialog(QDialog):
         impact_title.setStyleSheet("font-weight: 600; font-size: 11px;")
         impact_layout.addWidget(impact_title)
 
-        if self.stats["today_postponed"] > 0:
+        before = self.stats["workload_today_before"]
+        after = self.stats["workload_today_after"]
+        if after < before:
             queue_text = t(
                 "reschedule-bilan-impact-queue-reduced",
-                before=self.stats["workload_today_before"],
-                after=self.stats["workload_today_after"],
-                count=self.stats["today_postponed"],
+                before=before,
+                after=after,
+                count=before - after,
+            )
+        elif after > before:
+            queue_text = t(
+                "reschedule-bilan-impact-queue-increased",
+                before=before,
+                after=after,
+                diff=after - before,
             )
         else:
             queue_text = t(
                 "reschedule-bilan-impact-queue-intact",
-                count=self.stats["workload_today_before"],
+                count=before,
             )
 
-        impact_text = f"• {t('reschedule-bilan-impact-added')}\n• {queue_text}"
+        if skip_due_today:
+            added_line = t("reschedule-bilan-impact-added")
+        else:
+            added_line = t(
+                "reschedule-bilan-impact-added-count",
+                count=self.stats["added_today"],
+            )
+
+        impact_text = f"• {added_line}\n• {queue_text}"
         impact_desc = QLabel(impact_text)
         impact_desc.setStyleSheet("font-size: 11px;")
         impact_layout.addWidget(impact_desc)
@@ -444,7 +498,13 @@ class RescheduleBilanDialog(QDialog):
         layout.addLayout(btn_layout)
 
 
-def reschedule_simulation_background(did=None, filtered_cids=None):
+def reschedule_simulation_background(
+    did=None,
+    recent=False,
+    filter_flag=False,
+    filtered_cids=None,
+    skip_due_today=False,
+):
     config = Config()
     config.load()
 
@@ -457,10 +517,29 @@ def reschedule_simulation_background(did=None, filtered_cids=None):
 
     if fsrs.load_balancer_enabled:
         fsrs.set_load_balance()
+        for easy_date_str in config.easy_dates:
+            easy_date = datetime.strptime(easy_date_str, "%Y-%m-%d").date()
+            specific_due = fsrs.today + (easy_date - fsrs.current_date).days
+            if specific_due not in fsrs.easy_specific_due_dates:
+                fsrs.easy_specific_due_dates.append(specific_due)
+
+    recent_query = ""
+    if recent:
+        today_cutoff = mw.col.sched.day_cutoff
+        day_before_cutoff = today_cutoff - (config.days_to_reschedule + 1) * 86400
+        recent_query = f"""AND id IN
+            (
+                SELECT cid
+                FROM revlog
+                WHERE id >= {day_before_cutoff * 1000}
+                AND ease > 0
+                AND (type < 3 OR factor != 0)
+            )
+            """
 
     filter_query = ""
-    if filtered_cids:
-        filter_query = f"AND id IN {ids2str(filtered_cids)}"
+    if filter_flag or filtered_cids:
+        filter_query = f"AND id IN {ids2str(filtered_cids or [])}"
 
     skip_query = (
         """
@@ -487,12 +566,13 @@ def reschedule_simulation_background(did=None, filtered_cids=None):
         WHERE queue NOT IN ({QUEUE_TYPE_SUSPENDED}, {QUEUE_TYPE_NEW}, {QUEUE_TYPE_PREVIEW})
         AND type = {CARD_TYPE_REV}
         {did_query if did_query is not None else ""}
+        {recent_query}
         {filter_query}
         {skip_query}
         ORDER BY ivl
     """)
 
-    deck_name = "Toute la collection"
+    deck_name = t("reschedule-bilan-all-decks")
     desired_retention_val = 0.9
     if did is not None:
         deck_name = mw.col.decks.name(did)
@@ -521,6 +601,10 @@ def reschedule_simulation_background(did=None, filtered_cids=None):
     today_postponed = 0
     preserved_closer = 0
     preserved_today = 0
+    pulled_closer = 0
+    added_today = 0
+    kept_today_rescheduled = 0
+    unchanged_total = 0
     workload_today_before = 0
 
     for (cid, card_did, nid, desired_retention, maximum_interval) in cards:
@@ -530,19 +614,45 @@ def reschedule_simulation_background(did=None, filtered_cids=None):
         if is_due_today_before:
             workload_today_before += 1
 
-        memory_state = mw.col.compute_memory_state(cid)
-        if not memory_state or memory_state.stability is None or memory_state.difficulty is None:
+        if filter_flag or skip_due_today:
+            memory_state = mw.col.compute_memory_state(cid)
+            if not memory_state or memory_state.stability is None or memory_state.difficulty is None:
+                continue
+            s = memory_state.stability
+            d = memory_state.difficulty
+            card.memory_state = FSRSMemoryState(stability=s, difficulty=d)
+            if hasattr(memory_state, "decay") and hasattr(card, "decay"):
+                card.decay = memory_state.decay
+        elif card.memory_state:
+            memory_state = card.memory_state
+            s = memory_state.stability
+            d = memory_state.difficulty
+        else:
             continue
 
-        s = memory_state.stability
-        d = memory_state.difficulty
-        decay = getattr(memory_state, "decay", 0.5) or 0.5
-
+        decay = get_decay(card)
         fsrs.desired_retention = desired_retention
         fsrs.maximum_interval = maximum_interval
         fsrs.did = card_did
         fsrs.set_card(card)
         fsrs.set_fuzz_factor(cid, card.reps)
+        card.desired_retention = fsrs.desired_retention
+
+        if not skip_due_today and fsrs.reschedule_threshold > 0:
+            dr = fsrs.desired_retention
+            odds = dr / (1 - dr)
+
+            odds_lower = (1 - fsrs.reschedule_threshold) * odds
+            dr_lower = odds_lower / (odds_lower + 1)
+            adjusted_ivl_upper = next_interval(s, dr_lower, -decay)
+
+            odds_upper = (1 + fsrs.reschedule_threshold) * odds
+            dr_upper = odds_upper / (odds_upper + 1)
+            adjusted_ivl_lower = next_interval(s, dr_upper, -decay)
+
+            if card.ivl >= adjusted_ivl_lower and card.ivl <= adjusted_ivl_upper:
+                unchanged_total += 1
+                continue
 
         new_ivl = fsrs.fuzzed_next_interval(s, -decay)
         new_ivl = max(new_ivl, 1)
@@ -550,45 +660,84 @@ def reschedule_simulation_background(did=None, filtered_cids=None):
         last_review_date, _ = get_last_review_date_and_interval(card)
         new_due = last_review_date + new_ivl
 
-        is_further = (new_due > due_before)
-        is_postponed_beyond_today = (new_due > today)
+        if skip_due_today:
+            is_further = (new_due > due_before)
+            is_postponed_beyond_today = (new_due > today)
 
-        if is_further and is_postponed_beyond_today:
-            if is_due_today_before:
-                today_postponed += 1
-            else:
-                future_pushed += 1
+            if is_further and is_postponed_beyond_today:
+                if is_due_today_before:
+                    today_postponed += 1
+                else:
+                    future_pushed += 1
 
-            card.ivl = new_ivl
-            if card.odid:
-                card.odue = new_due if new_due != 0 else 1
+                card.ivl = new_ivl
+                if card.odid:
+                    card.odue = new_due if new_due != 0 else 1
+                else:
+                    card.due = new_due
+                write_custom_data(card, "v", "reschedule")
+                if fsrs.load_balancer_enabled or fsrs.easy_specific_due_dates:
+                    fsrs.update_due_cnt_per_day(due_before, new_due)
+
+                cards_to_update.append(card)
+                filtered_nids.add(nid)
             else:
-                card.due = new_due
-            card.memory_state = FSRSMemoryState(stability=s, difficulty=d)
-            if hasattr(memory_state, "decay") and hasattr(card, "decay"):
-                card.decay = memory_state.decay
+                if is_due_today_before:
+                    preserved_today += 1
+                else:
+                    preserved_closer += 1
+        else:
+            card = update_card_due_ivl(card, new_ivl)
             write_custom_data(card, "v", "reschedule")
+            due_after = card.odue if card.odid else card.due
+            if fsrs.load_balancer_enabled or fsrs.easy_specific_due_dates:
+                fsrs.update_due_cnt_per_day(due_before, due_after)
+
+            if due_after == due_before:
+                unchanged_total += 1
+                if filter_flag:
+                    cards_to_update.append(card)
+                continue
+
+            is_due_today_after = (due_after <= today)
+            if is_due_today_before:
+                if not is_due_today_after:
+                    today_postponed += 1
+                else:
+                    kept_today_rescheduled += 1
+            else:
+                if is_due_today_after:
+                    added_today += 1
+                elif due_after > due_before:
+                    future_pushed += 1
+                else:
+                    pulled_closer += 1
 
             cards_to_update.append(card)
             filtered_nids.add(nid)
-        else:
-            if is_due_today_before:
-                preserved_today += 1
-            else:
-                preserved_closer += 1
 
-    workload_today_after = workload_today_before - today_postponed
+    workload_today_after = workload_today_before - today_postponed + added_today
+    rescheduled_total = (
+        len(cards_to_update)
+        if skip_due_today
+        else future_pushed + today_postponed + pulled_closer + added_today + kept_today_rescheduled
+    )
 
     stats = {
+        "skip_due_today": skip_due_today,
         "deck_name": deck_name,
         "retention": desired_retention_val,
         "total_cnt": total_cnt,
-        "rescheduled_total": len(cards_to_update),
+        "rescheduled_total": rescheduled_total,
         "future_pushed": future_pushed,
         "today_postponed": today_postponed,
         "preserved_total": preserved_closer + preserved_today,
         "preserved_closer": preserved_closer,
         "preserved_today": preserved_today,
+        "pulled_closer": pulled_closer,
+        "added_today": added_today,
+        "kept_today_rescheduled": kept_today_rescheduled,
+        "unchanged_total": unchanged_total,
         "workload_today_before": workload_today_before,
         "workload_today_after": workload_today_after,
     }
@@ -600,27 +749,51 @@ def apply_reschedule(cards_to_update, filtered_nids, did, stats, start_time):
     config = Config()
     config.load()
     cnt = len(cards_to_update)
+    skip_due_today = stats.get("skip_due_today", True)
 
-    undo_entry = mw.col.add_custom_undo_entry(t("reschedule-bilan-title"))
+    undo_title = t("reschedule-bilan-title") if skip_due_today else t("reschedule")
+    undo_entry = mw.col.add_custom_undo_entry(undo_title)
     mw.col.update_cards(cards_to_update)
     mw.col.merge_undo_entries(undo_entry)
 
+    finish_text = t("reschedule-result", count=cnt)
     if config.auto_disperse_after_reschedule:
         filtered_nid_string = ids2str(filtered_nids)
         mw.reset()
-        disperse_siblings(did, True, filtered_nid_string, f"{cnt} cartes replanifiees", skip_due_today=True)
+        disperse_siblings(
+            did,
+            True,
+            filtered_nid_string,
+            finish_text,
+            skip_due_today=skip_due_today,
+        )
     else:
         mw.reset()
-        tooltip(
-            t(
-                "reschedule-bilan-done",
-                count=cnt,
-                seconds=f"{time.time() - start_time:.2f}",
+        if skip_due_today:
+            tooltip(
+                t(
+                    "reschedule-bilan-done",
+                    count=cnt,
+                    seconds=f"{time.time() - start_time:.2f}",
+                )
             )
-        )
+        else:
+            tooltip(
+                t(
+                    "reschedule-done-in-seconds",
+                    result=finish_text,
+                    seconds=f"{time.time() - start_time:.2f}",
+                )
+            )
 
 
-def reschedule_no_backlog(did=None, filtered_cids=None):
+def run_reschedule_with_bilan(
+    did=None,
+    recent=False,
+    filter_flag=False,
+    filtered_cids=None,
+    skip_due_today=False,
+):
     if not mw.col.get_config("fsrs"):
         tooltip(t("enable-fsrs-warning"))
         return None
@@ -628,22 +801,33 @@ def reschedule_no_backlog(did=None, filtered_cids=None):
     start_time = time.time()
 
     def do_dry_run():
-        return reschedule_simulation_background(did, filtered_cids)
+        return reschedule_simulation_background(
+            did=did,
+            recent=recent,
+            filter_flag=filter_flag,
+            filtered_cids=filtered_cids,
+            skip_due_today=skip_due_today,
+        )
 
     def on_simulation_done(future):
         mw.progress.finish()
         try:
             simulation_result = future.result()
         except Exception as e:
-            tooltip(f"Erreur lors de la simulation : {e}")
+            tooltip(f"Error during simulation: {e}")
             return
 
         if simulation_result is None:
             return
 
         stats, cards_to_update, filtered_nids = simulation_result
-        if not cards_to_update:
-            tooltip(t("reschedule-bilan-none-eligible", count=stats["total_cnt"]))
+        if stats["rescheduled_total"] == 0:
+            none_key = (
+                "reschedule-bilan-none-eligible"
+                if skip_due_today
+                else "reschedule-bilan-none-eligible-standard"
+            )
+            tooltip(t(none_key, count=stats["total_cnt"]))
             return
 
         dialog = RescheduleBilanDialog(mw, stats)
@@ -653,7 +837,16 @@ def reschedule_no_backlog(did=None, filtered_cids=None):
             tooltip(t("reschedule-bilan-cancelled"))
 
     mw.progress.start(label=t("reschedule-bilan-calculating"), immediate=True)
-    mw.taskman.run_in_background(do_dry_run, on_simulation_done)
+    return mw.taskman.run_in_background(do_dry_run, on_simulation_done)
+
+
+def reschedule_no_backlog(did=None, filtered_cids=None):
+    return run_reschedule_with_bilan(
+        did=did,
+        filter_flag=bool(filtered_cids),
+        filtered_cids=filtered_cids,
+        skip_due_today=True,
+    )
 
 
 def reschedule_background(

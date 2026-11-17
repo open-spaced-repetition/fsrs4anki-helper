@@ -202,6 +202,16 @@
     "reschedule-bilan-none-eligible": "使用当前参数没有任何卡片的到期日被延后 (已检查 %{count} 张卡片)。",
     "reschedule-bilan-done": "重排完成: 在 %{seconds} 秒内更新了 %{count} 张卡片。\n今日新增 0 张卡片。可随时用 Ctrl+Z 撤销。",
     "reschedule-bilan-cancelled": "重排已取消。未修改任何卡片。",
-    "reschedule-bilan-calculating": "正在计算 FSRS 预览摘要..."
+    "reschedule-bilan-calculating": "正在计算 FSRS 预览摘要...",
+    "reschedule-bilan-all-decks": "所有牌组",
+    "reschedule-bilan-rule-desc-standard": "所有符合条件的复习卡片都将更新为新的 FSRS 计划（包括提前到今天的卡片）。",
+    "reschedule-bilan-eligible-total-standard": "需要重新安排的卡片",
+    "reschedule-bilan-pulled-closer": "提前的未来卡片（仍在未来到期）",
+    "reschedule-bilan-added-today": "提前到今天到期的未来卡片",
+    "reschedule-bilan-kept-today-rescheduled": "今天到期且已更新的卡片（仍今天到期）",
+    "reschedule-bilan-unchanged-total": "未更改的卡片（到期日相同或在阈值内）",
+    "reschedule-bilan-impact-added-count": "添加到今天队列的卡片: %{count}",
+    "reschedule-bilan-impact-queue-increased": "今天复习队列: %{before} -> %{after} (+%{diff} 张)",
+    "reschedule-bilan-none-eligible-standard": "按当前参数无需重新安排任何卡片（已检查 %{count} 张卡片）。"
   }
 }

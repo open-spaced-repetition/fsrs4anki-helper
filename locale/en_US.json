@@ -214,6 +214,16 @@
     "reschedule-bilan-none-eligible": "No cards have a further due date with the current parameters (examined %{count} cards).",
     "reschedule-bilan-done": "Rescheduling completed: %{count} cards updated in %{seconds}s.\n0 cards added today. Undoable with Ctrl+Z.",
     "reschedule-bilan-cancelled": "Rescheduling cancelled. No cards were modified.",
-    "reschedule-bilan-calculating": "Calculating FSRS preview summary..."
+    "reschedule-bilan-calculating": "Calculating FSRS preview summary...",
+    "reschedule-bilan-all-decks": "All decks",
+    "reschedule-bilan-rule-desc-standard": "All eligible review cards will be updated to their new FSRS schedule (including cards brought forward to today).",
+    "reschedule-bilan-eligible-total-standard": "Cards to be rescheduled",
+    "reschedule-bilan-pulled-closer": "Future cards brought forward (still in future)",
+    "reschedule-bilan-added-today": "Future cards brought forward to today",
+    "reschedule-bilan-kept-today-rescheduled": "Cards due today updated (still due today)",
+    "reschedule-bilan-unchanged-total": "Cards unchanged (same due date or within threshold)",
+    "reschedule-bilan-impact-added-count": "Cards added to today's queue: %{count}",
+    "reschedule-bilan-impact-queue-increased": "Today's review queue: %{before} -> %{after} (+%{diff} cards)",
+    "reschedule-bilan-none-eligible-standard": "No cards need rescheduling with the current parameters (examined %{count} cards)."
   }
 }

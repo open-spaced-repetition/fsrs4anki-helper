@@ -193,6 +193,16 @@
     "reschedule-bilan-none-eligible": "Keine Karten haben mit den aktuellen Parametern ein weiteres Fälligkeitsdatum (%{count} Karten überprüft).",
     "reschedule-bilan-done": "Neuplanung abgeschlossen: %{count} Karten in %{seconds}s aktualisiert.\nHeute 0 Karten hinzugefügt. Rückgängig machbar mit Strg+Z.",
     "reschedule-bilan-cancelled": "Neuplanung abgebrochen. Es wurden keine Karten geändert.",
-    "reschedule-bilan-calculating": "FSRS-Vorschau wird berechnet..."
+    "reschedule-bilan-calculating": "FSRS-Vorschau wird berechnet...",
+    "reschedule-bilan-all-decks": "Alle Stapel",
+    "reschedule-bilan-rule-desc-standard": "Alle infrage kommenden Wiederholungskarten erhalten ihren neuen FSRS-Zeitplan (einschließlich auf heute vorgezogener Karten).",
+    "reschedule-bilan-eligible-total-standard": "Neu zu planende Karten",
+    "reschedule-bilan-pulled-closer": "Zukünftige Karten vorgezogen (weiterhin in der Zukunft)",
+    "reschedule-bilan-added-today": "Zukünftige Karten auf heute vorgezogen",
+    "reschedule-bilan-kept-today-rescheduled": "Heute fällige Karten aktualisiert (weiterhin heute fällig)",
+    "reschedule-bilan-unchanged-total": "Unveränderte Karten (gleiches Fälligkeitsdatum oder innerhalb des Schwellenwerts)",
+    "reschedule-bilan-impact-added-count": "Zur heutigen Warteschlange hinzugefügte Karten: %{count}",
+    "reschedule-bilan-impact-queue-increased": "Heutige Warteschlange: %{before} -> %{after} (+%{diff} Karten)",
+    "reschedule-bilan-none-eligible-standard": "Mit den aktuellen Parametern müssen keine Karten neu geplant werden (%{count} Karten geprüft)."
   }
 }
