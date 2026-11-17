@@ -1,5 +1,37 @@
 {
-    "ja_JP": {
-        "show-steps-stats": "ステップ情報を見せる"
-    }
+  "ja_JP": {
+    "show-steps-stats": "ステップ情報を見せる",
+    "reschedule-no-added-workload": "当日の復習枚数を増やさずに再スケジュール",
+    "reschedule-bilan-title": "FSRS 再スケジュール - プレビュー",
+    "reschedule-bilan-deck": "デッキ: %{deck}   |   目標定着率: %{retention}%",
+    "reschedule-bilan-rule-title": "適用ルール:",
+    "reschedule-bilan-rule-desc": "新しい期日が元の期日よりも先の日付になるカードのみ再スケジュールされます。",
+    "reschedule-bilan-total-examined": "検査した復習カード",
+    "reschedule-bilan-eligible-total": "再スケジュール対象カード (期日が延長)",
+    "reschedule-bilan-future-pushed": "将来のカードをさらに先へ延期",
+    "reschedule-bilan-today-postponed": "本日分のカードを将来へ延期",
+    "reschedule-bilan-preserved-total": "変更せず保持されたカード",
+    "reschedule-bilan-preserved-closer": "間隔短縮を回避 (前倒しなし)",
+    "reschedule-bilan-preserved-today": "本日の復習として維持されたカード",
+    "reschedule-bilan-impact-title": "本日の復習への即時影響:",
+    "reschedule-bilan-impact-added": "本日追加されたカード: 0",
+    "reschedule-bilan-impact-queue-reduced": "本日の復習キュー: %{before} -> %{after} (%{count} 枚軽減)",
+    "reschedule-bilan-impact-queue-intact": "本日の復習キューは変更なし (%{count} 枚)",
+    "reschedule-bilan-confirm": "再スケジュールを確定",
+    "reschedule-bilan-cancel": "キャンセル",
+    "reschedule-bilan-none-eligible": "現在のパラメータでは期日が延長されるカードはありませんでした (%{count} 枚検査)。",
+    "reschedule-bilan-done": "再スケジュール完了: %{seconds} 秒で %{count} 枚のカードを更新しました。\n本日の追加は 0 枚です。Ctrl+Z で元に戻せます。",
+    "reschedule-bilan-cancelled": "再スケジュールをキャンセルしました。カードは変更されていません。",
+    "reschedule-bilan-calculating": "FSRS プレビューを計算中...",
+    "reschedule-bilan-all-decks": "すべてのデッキ",
+    "reschedule-bilan-rule-desc-standard": "対象となるすべての復習カードが新しい FSRS スケジュールに更新されます（今日に前倒しされるカードを含みます）。",
+    "reschedule-bilan-eligible-total-standard": "再スケジュール対象のカード",
+    "reschedule-bilan-pulled-closer": "前倒しされた今後のカード（依然として今後の予定）",
+    "reschedule-bilan-added-today": "今日に前倒しされた今後のカード",
+    "reschedule-bilan-kept-today-rescheduled": "今日期限のカードを更新（引き続き今日期限）",
+    "reschedule-bilan-unchanged-total": "変更なしのカード（同じ期限またはしきい値内）",
+    "reschedule-bilan-impact-added-count": "今日のキューに追加されたカード: %{count}",
+    "reschedule-bilan-impact-queue-increased": "今日の復習キュー: %{before} -> %{after} (+%{diff} 枚)",
+    "reschedule-bilan-none-eligible-standard": "現在の設定では再スケジュールが必要なカードはありません（%{count} 枚を確認）。"
+  }
 }
