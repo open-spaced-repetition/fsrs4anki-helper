@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import UUID
 from zipfile import ZipFile
 
@@ -32,12 +33,17 @@ from campaign.export import (
     export_campaign,
 )
 from campaign.sharing import (
+    LAST_REVIEW,
+    SHARED_DECKS,
     SHARING,
     current_choices,
     current_deck_ids,
     describe_sharing,
     review_counts,
+    save_sharing,
+    set_included,
     sharing_key,
+    unconfigured_notetypes,
 )
 
 
@@ -89,7 +95,9 @@ def unknown_field(marker):
 
 class CampaignExportCase(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="campaign-test-"))
+        directory = tempfile.TemporaryDirectory(prefix="campaign-test-")
+        self.addCleanup(directory.cleanup)
+        self.tmp = Path(directory.name)
         self.source = Collection(str(self.tmp / "source.anki2"))
         self.copies = []
 
@@ -212,6 +220,10 @@ class CampaignExportCase(unittest.TestCase):
         col = self.source
         nt = col.models.by_name("Basic")
         nt["flds"][1]["description"] = "private-description-8672"
+        # Unknown keys are kept in the protobuf `other` member.
+        nt["flds"][0]["addonPath"] = "/private-fieldother-8672"
+        nt["tmpls"][0]["addonPath"] = "/private-tmplother-8672"
+        nt["addonPath"] = "/private-ntother-8672"
         col.models.update_dict(nt)
         nt = col.models.get(nt["id"])
         models = col.models
@@ -318,6 +330,9 @@ class CampaignExportCase(unittest.TestCase):
                 "private-ntconfig-8672",
                 "private-fieldconfig-8672",
                 "private-tmplconfig-8672",
+                "private-fieldother-8672",
+                "private-tmplother-8672",
+                "private-ntother-8672",
                 "private-unknown-8672",
                 "private-key-8672",
                 "private-value-8672",
@@ -392,6 +407,32 @@ class CampaignExportCase(unittest.TestCase):
         self.assertIs(export._card_data(stored), stored)
         for invalid in ("", "not json", "[1]", "3"):
             self.assertEqual(export._card_data(invalid), "{}")
+        # Values of another type than Anki reads are dropped.
+        self.assertEqual(
+            export._card_data(
+                '{"s":"private","d":{"x":1},"pos":true,"lrt":1.5,"dr":0.9,"decay":1}'
+            ),
+            '{"dr":0.9,"decay":1}',
+        )
+
+    def test_excluded_fields_clear_stale_sort_field_and_checksum(self):
+        col = self.source
+        nt = col.models.by_name("Basic")
+        note = col.new_note(nt)
+        note.fields = ["", "back"]
+        col.add_note(note, 1)
+        # A cache left from older text of an empty field.
+        col.db.execute(
+            "update notes set sfld = 'private-sortcache-8672', csum = 1 where id = ?",
+            note.id,
+        )
+        choices = {str(nt["id"]): {"include": True, "flds": [], "tmpls": []}}
+        copy, raw = self.open_copy(self.export(choices, [1]))
+        self.assert_absent(raw, ["private-sortcache-8672"])
+        self.assertEqual(
+            copy.db.first("select flds, sfld, csum from notes"),
+            ["\x1f", "", EMPTY_FIELD_CHECKSUM],
+        )
 
     def test_export_matches_deck_and_type_review_counts(self):
         col = self.source
@@ -435,7 +476,10 @@ class CampaignExportCase(unittest.TestCase):
         # The export holds exactly the counted cards, with their whole history.
         choices = current_choices(col.models.all(), None)
         choices[str(typed)]["include"] = False
-        copy, _ = self.open_copy(self.export(choices, sorted(all_decks - {child})))
+        # One row per page, so each page starts after the previous one.
+        with patch.object(export, "BATCH_SIZE", 1):
+            package = self.export(choices, sorted(all_decks - {child}))
+        copy, _ = self.open_copy(package)
         self.assertEqual(set(copy.find_cards("")), {basic, forward})
         self.assertEqual(
             sorted(copy.db.list("select cid from revlog")),
@@ -445,7 +489,9 @@ class CampaignExportCase(unittest.TestCase):
 
 class CollectionIdTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="campaign-id-")
+        directory = tempfile.TemporaryDirectory(prefix="campaign-id-")
+        self.addCleanup(directory.cleanup)
+        self.tmp = directory.name
         self.col = Collection(os.path.join(self.tmp, "collection.anki2"))
 
     def tearDown(self):
@@ -508,6 +554,48 @@ class SharingChoiceTests(unittest.TestCase):
         )
         self.assertEqual(current_choices([model], None)["7"]["tmpls"], ["name:Card 1"])
 
+    def test_history_only_choice_survives_toggling_and_reloading(self):
+        model = {
+            "id": 7,
+            "flds": [{"id": 1, "name": "Front"}],
+            "tmpls": [{"id": 3, "name": "Card 1"}],
+        }
+        new = {"id": 8, "flds": [{"id": 4, "name": "Text"}], "tmpls": []}
+        saved = {"7": {"include": True, "flds": [], "tmpls": []}}
+        choices = current_choices([model, new], saved)
+        self.assertEqual(choices["7"], saved["7"])
+        unconfigured = unconfigured_notetypes([model, new], saved)
+        self.assertEqual(unconfigured, {"8"})
+        for include in (False, True):
+            set_included(model, choices["7"], include, unconfigured)
+        self.assertEqual(choices["7"], saved["7"])
+        # A new type gets everything when first included, and keeps an
+        # emptied choice after that.
+        set_included(new, choices["8"], True, unconfigured)
+        self.assertEqual(choices["8"]["flds"], ["id:4:Text"])
+        choices["8"]["flds"] = []
+        for include in (False, True):
+            set_included(new, choices["8"], include, unconfigured)
+        self.assertEqual(choices["8"], {"include": True, "flds": [], "tmpls": []})
+
+    def test_changed_selection_resets_the_upload_checkpoint(self):
+        model = {"id": 7, "flds": [{"id": 1, "name": "Front"}], "tmpls": []}
+        decks = [SimpleNamespace(id=1), SimpleNamespace(id=5)]
+        profile = {LAST_REVIEW: 99, SHARED_DECKS: [1]}
+        choices = current_choices([model], None)
+        save_sharing(profile, [model], decks, choices, {1})
+        self.assertEqual(profile[LAST_REVIEW], 99)
+        self.assertEqual(profile[SHARING], choices)
+        # A deck with older reviews leaves the newest review ID unchanged.
+        save_sharing(profile, [model], decks, choices, {1, 5})
+        self.assertNotIn(LAST_REVIEW, profile)
+        self.assertEqual(profile[SHARED_DECKS], [1, 5])
+        profile[LAST_REVIEW] = 99
+        save_sharing(
+            profile, [model], decks, {"7": {**choices["7"], "flds": []}}, {1, 5}
+        )
+        self.assertNotIn(LAST_REVIEW, profile)
+
     def test_current_deck_ids(self):
         decks = [SimpleNamespace(id=1), SimpleNamespace(id=5)]
         self.assertEqual(current_deck_ids(decks, None), {1, 5})
@@ -517,7 +605,9 @@ class SharingChoiceTests(unittest.TestCase):
 
 class DescribeSharingTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="campaign-describe-")
+        directory = tempfile.TemporaryDirectory(prefix="campaign-describe-")
+        self.addCleanup(directory.cleanup)
+        self.tmp = directory.name
         self.col = Collection(os.path.join(self.tmp, "collection.anki2"))
 
     def tearDown(self):

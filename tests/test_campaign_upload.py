@@ -101,7 +101,9 @@ class Broker:
 
 class UploadCase(unittest.TestCase):
     def setUp(self):
-        folder = Path(tempfile.mkdtemp(prefix="campaign-upload-"))
+        directory = tempfile.TemporaryDirectory(prefix="campaign-upload-")
+        self.addCleanup(directory.cleanup)
+        folder = Path(directory.name)
         self.archive = folder / "collection.colpkg"
         self.archive.write_bytes(ARCHIVE)
         environment = patch.dict(os.environ, {"no_proxy": "*", "NO_PROXY": "*"})
@@ -254,7 +256,7 @@ class ProtocolTests(UploadCase):
         self.assertEqual(broker.paths(), ["/v1/upload-session"])
 
     def test_bad_receipt_is_a_failure(self):
-        for receipt in (None, "", "AB", "not hex", 12):
+        for receipt in (None, "", "a", "ab" * 31, "AB" * 32, "ab" * 32 + "\n", 12):
             with self.subTest(receipt=receipt):
                 broker = self.serve(upload_reply(receipt=receipt))
                 self.assertFalse(self.send(broker, 8))
@@ -277,7 +279,7 @@ class ProtocolTests(UploadCase):
         def reply(handler, body):
             if handler.path == "/v1/upload-link":
                 return 200, {"link": origin(handler) + "/apitul/1/one-time-token"}
-            return 200, {"content-hash": "ab"}
+            return 200, {"content-hash": "ab" * 32}
 
         broker = self.serve(reply)
         with patch.object(
@@ -291,6 +293,41 @@ class ProtocolTests(UploadCase):
         # The broker call is still logged, the Dropbox link is not.
         self.assertTrue(any("/v1/upload-link" in line for line in logs.output))
         self.assertFalse(any("one-time-token" in line for line in logs.output))
+
+    def test_netrc_logins_are_not_sent(self):
+        netrc = self.archive.with_name("netrc")
+        netrc.write_text("machine 127.0.0.1 login netrc-user password netrc-secret\n")
+        environment = patch.dict(os.environ, {"NETRC": str(netrc)})
+        environment.start()
+        self.addCleanup(environment.stop)
+        for direct_limit in (100, 8):
+            with self.subTest(direct_limit=direct_limit):
+                broker = self.serve(upload_reply())
+                self.assertTrue(self.send(broker, direct_limit))
+                self.assertTrue(
+                    all(
+                        headers.get("Authorization", "Bearer ").startswith("Bearer ")
+                        for _, headers, _ in broker.requests
+                    )
+                )
+
+        def redirect(handler, body):
+            return (307, None) if handler.path == "/start" else (200, {})
+
+        for ignore in (False, True):
+            with self.subTest(ignore=ignore):
+                broker = self.serve(redirect)
+                with requests.Session() as session:
+                    if ignore:
+                        upload.ignore_netrc(session)
+                    session.post(broker.origin + "/start", timeout=5)
+                self.assertEqual(broker.paths(), ["/start", "/elsewhere"])
+                logins = [h.get("Authorization") for _, h, _ in broker.requests]
+                if ignore:
+                    self.assertEqual(logins, [None, None])
+                else:
+                    # Plain Requests sends the login, also after the redirect.
+                    self.assertTrue(all(login.startswith("Basic ") for login in logins))
 
     def test_abort_never_raises_and_unwraps_tls_transports(self):
         class Socket:

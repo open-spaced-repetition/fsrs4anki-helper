@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 
 SHARING = "donationCampaignSharing"
 SHARED_DECKS = "donationCampaignDeckIds"
+LAST_REVIEW = "donationCampaignLastReview"
 
 # Filtered study does not change a card's home deck.
 CAMPAIGN_CARDS = """select c.id as cid, c.nid, n.mid,
@@ -71,6 +72,51 @@ def current_choices(
             "tmpls": tmpls,
         }
     return choices
+
+
+def unconfigured_notetypes(
+    models: List[Dict[str, Any]], saved: Optional[Dict[str, Dict[str, Any]]]
+) -> Set[str]:
+    """Note types missing from a saved selection, which start excluded."""
+    if saved is None:
+        return set()
+    return {str(model["id"]) for model in models if str(model["id"]) not in saved}
+
+
+def set_included(
+    model: Dict[str, Any],
+    choice: NotetypeChoice,
+    include: bool,
+    unconfigured: Set[str],
+) -> None:
+    """Include or exclude a note type and keep its field and template choices,
+    even an empty one (history only). An unconfigured type gets all its fields
+    and templates the first time it is included."""
+    mid = str(model["id"])
+    if include and mid in unconfigured:
+        unconfigured.discard(mid)
+        choice["flds"] = all_keys(model, "flds")
+        choice["tmpls"] = all_keys(model, "tmpls")
+    choice["include"] = include
+
+
+def save_sharing(
+    profile: Dict[str, Any],
+    models: List[Dict[str, Any]],
+    decks: Sequence[DeckNameId],
+    choices: Sharing,
+    deck_ids: Set[int],
+) -> None:
+    """Store the choices. A changed selection resets the upload checkpoint:
+    newly shared history can be older than the last uploaded review."""
+    previous = (
+        current_choices(models, profile.get(SHARING)),
+        current_deck_ids(decks, profile.get(SHARED_DECKS)),
+    )
+    if (choices, deck_ids) != previous:
+        profile.pop(LAST_REVIEW, None)
+    profile[SHARED_DECKS] = sorted(deck_ids)
+    profile[SHARING] = choices
 
 
 def current_deck_ids(

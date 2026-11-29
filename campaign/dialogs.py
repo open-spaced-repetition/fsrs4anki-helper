@@ -11,10 +11,11 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from html import escape
 from html.parser import HTMLParser
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from anki.httpclient import HttpClient
 from anki.utils import int_time
+from aqt import gui_hooks
 from aqt.qt import (
     QAction,
     QCheckBox,
@@ -43,13 +44,16 @@ from ..i18n import t
 from .sharing import (
     SHARED_DECKS,
     SHARING,
-    all_keys,
     current_choices,
     current_deck_ids,
     describe_sharing,
     item_key,
     review_counts,
+    save_sharing,
+    set_included,
+    unconfigured_notetypes,
 )
+from .upload import ignore_netrc
 
 if TYPE_CHECKING:
     from aqt.main import AnkiQt
@@ -80,6 +84,7 @@ class Campaign:
 def load_campaign() -> Optional[Campaign]:
     with HttpClient() as client:
         client.timeout = 5
+        ignore_netrc(client.session)
         parser = DropboxRequestParser()
         try:
             with client.get(CAMPAIGN_PAGE) as page:
@@ -194,17 +199,19 @@ def check_campaign(
             return
 
         def prompt() -> None:
-            if (
-                _open_profile is profile
-                and (manual or mw.state == "deckBrowser")
-                and mw.isEnabled()
-            ):
-                if profile.get(REMINDER, 0) != due:
-                    return
-                if not manual and profile.get(AUTO_UPLOAD) is True:
-                    transfer.prepare(mw, automatic=True, scheduled=True)
-                else:
-                    _invite(mw, campaign)
+            if _open_profile is not profile or profile.get(REMINDER, 0) != due:
+                return
+            scheduled = not manual and profile.get(AUTO_UPLOAD) is True
+            if not mw.isEnabled() or not (manual or mw.state == "deckBrowser"):
+                # A background upload stays due until the deck browser is
+                # shown again; an invitation waits for the next startup.
+                if scheduled:
+                    _when_deck_browser_shown(mw, prompt)
+                return
+            if scheduled:
+                transfer.prepare(mw, automatic=True, scheduled=True)
+            else:
+                _invite(mw, campaign)
 
         if profile_ready is None:
             mw.progress.single_shot(0, prompt)
@@ -221,6 +228,19 @@ def check_campaign(
         )
     else:
         mw.taskman.run_in_background(load_campaign, loaded, uses_collection=False)
+
+
+def _when_deck_browser_shown(mw: AnkiQt, callback: Callable[[], None]) -> None:
+    def on_state(new_state: str, _old_state: str) -> None:
+        if new_state == "deckBrowser":
+            # Removing a hook while Anki runs the hook list skips the next one.
+            def run() -> None:
+                gui_hooks.state_did_change.remove(on_state)
+                callback()
+
+            mw.progress.single_shot(0, run)
+
+    gui_hooks.state_did_change.append(on_state)
 
 
 class CampaignDialog(QDialog):
@@ -377,7 +397,9 @@ class SharingDialog(QDialog):
         self.mw = mw
         self.profile = mw.pm.profile
         self.models = sorted(mw.col.models.all(), key=lambda m: m["name"].casefold())
-        self.choices = current_choices(self.models, self.profile.get(SHARING))
+        saved = self.profile.get(SHARING)
+        self.choices = current_choices(self.models, saved)
+        self.unconfigured = unconfigured_notetypes(self.models, saved)
         self.setWindowTitle(t("campaign-preferences"))
         self.resize(760, 540)
 
@@ -390,7 +412,7 @@ class SharingDialog(QDialog):
         sidebar = QVBoxLayout()
         columns.addLayout(sidebar, 1)
         sidebar.setSpacing(8)
-        decks = mw.col.decks.all_names_and_ids(include_filtered=False)
+        decks = self.deck_list = mw.col.decks.all_names_and_ids(include_filtered=False)
         selected_decks = current_deck_ids(decks, self.profile.get(SHARED_DECKS))
         self.review_groups: Optional[Sequence[Sequence[int]]] = None
         deck_label = tr.actions_decks()
@@ -605,17 +627,7 @@ class SharingDialog(QDialog):
 
     def set_include(self, row: int, include: bool) -> None:
         model = self.models[row]
-        choice = self.choices[str(model["id"])]
-        # Restore the existing include-all default for an unconfigured type.
-        if (
-            include
-            and not choice["include"]
-            and not choice["flds"]
-            and not choice["tmpls"]
-        ):
-            choice["flds"] = all_keys(model, "flds")
-            choice["tmpls"] = all_keys(model, "tmpls")
-        choice["include"] = include
+        set_included(model, self.choices[str(model["id"])], include, self.unconfigured)
 
     def toggle_type(self, item: QListWidgetItem) -> None:
         row = self.types.row(item)
@@ -664,7 +676,12 @@ class SharingDialog(QDialog):
 
     def accept(self) -> None:
         if self.mw.pm.profile is self.profile:
-            self.profile[SHARED_DECKS] = sorted(self.checked_deck_ids())
-            self.profile[SHARING] = self.choices
+            save_sharing(
+                self.profile,
+                self.models,
+                self.deck_list,
+                self.choices,
+                self.checked_deck_ids(),
+            )
             self.mw.pm.save()
         super().accept()

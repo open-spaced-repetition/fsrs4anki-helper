@@ -145,6 +145,31 @@ class _TrackingAdapter(HTTPAdapter):
         return manager
 
 
+def ignore_netrc(session: requests.Session) -> None:
+    """Keep logins from ~/.netrc (or $NETRC) out of campaign requests.
+
+    Requests adds one to any request without auth, replacing the upload's
+    bearer token, and again after each redirect. A no-op session auth stops
+    the first; the redirect hook keeps only Requests' removal of credentials
+    sent to another host. Proxies and CA bundles from the environment still
+    apply, which `trust_env = False` would drop."""
+
+    def keep_request(request: requests.PreparedRequest) -> requests.PreparedRequest:
+        return request
+
+    def rebuild_auth(
+        prepared_request: requests.PreparedRequest, response: requests.Response
+    ) -> None:
+        headers = prepared_request.headers
+        if "Authorization" in headers and session.should_strip_auth(
+            response.request.url, prepared_request.url
+        ):
+            del headers["Authorization"]
+
+    session.auth = keep_request
+    session.rebuild_auth = rebuild_auth  # type: ignore[method-assign]
+
+
 def _transient(exc: Exception) -> bool:
     # Other 4xx statuses mean an expired or invalid cursor or link.
     if isinstance(exc, CampaignStatusError):
@@ -298,7 +323,8 @@ def send_archive(
     progress: Callable[[int], None],
     connections: _Connections,
 ) -> bool:
-    """Upload `path`. True only once Dropbox returns a content hash."""
+    """Upload `path`. True only once Dropbox returns its content hash, 64
+    lowercase hexadecimal digits."""
     cancelled = connections.cancelled
     size = path.stat().st_size
     with requests.Session() as session:
@@ -306,6 +332,7 @@ def send_archive(
         session.mount("http://", adapter)
         session.mount("https://", adapter)
         session.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
+        ignore_netrc(session)
         sender = _Sender(session, path, size, progress, cancelled)
         if size <= direct_limit:
 
@@ -350,7 +377,7 @@ def send_archive(
                 )
                 offset += chunk
     receipt = data.get("content-hash")
-    return isinstance(receipt, str) and bool(re.fullmatch("[0-9a-f]+", receipt))
+    return isinstance(receipt, str) and bool(re.fullmatch("[0-9a-f]{64}", receipt))
 
 
 class CampaignUpload:

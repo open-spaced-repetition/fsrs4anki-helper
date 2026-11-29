@@ -38,8 +38,17 @@ _UUID4 = re.compile(
 )
 # Rows copied per query, so a large collection is never held in memory at once.
 BATCH_SIZE = 2000
-# The card data keys stock Anki writes, without custom data ("cd").
-CARD_DATA_KEYS = ("pos", "s", "d", "dr", "decay", "lrt")
+# The card data keys stock Anki writes, without custom data ("cd"), and the
+# JSON types Anki reads them as: integer position and last review time, the
+# rest floats. Anki ignores a value of another type.
+CARD_DATA_KEYS = {
+    "pos": (int,),
+    "lrt": (int,),
+    "s": (int, float),
+    "d": (int, float),
+    "dr": (int, float),
+    "decay": (int, float),
+}
 # The preset's optimizer search: `weight_search` in Anki 23.12 to 24.06,
 # `param_search` from 24.11. Anki 23.10 has neither.
 PRESET_SEARCH_FIELDS = [
@@ -50,10 +59,15 @@ PRESET_SEARCH_FIELDS = [
 # Rust's field_checksum(""): the first 4 bytes of sha1("") as a big-endian u32.
 EMPTY_FIELD_CHECKSUM = int.from_bytes(sha1(b"").digest()[:4], "big")
 
-_SELECTED_CARDS = """from cards c join notes n on n.id = c.nid
-    where (case when c.odid != 0 then c.odid else c.did end)
+_SELECTION = """(case when c.odid != 0 then c.odid else c.did end)
         in (select value from json_each(?))
     and n.mid in (select value from json_each(?))"""
+# CROSS JOIN keeps the first table as SQLite's outer loop, so a page that
+# starts after the previous page's last ID scans on from there instead of
+# rescanning the matching notes.
+_SELECTED_CARDS = f"from cards c cross join notes n on n.id = c.nid where {_SELECTION}"
+_SELECTED_REVLOG = f"""from revlog r cross join cards c on c.id = r.cid
+    cross join notes n on n.id = c.nid where {_SELECTION}"""
 _CARD_COLUMNS = (
     "id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses,"
     " left, odue, odid, flags, data"
@@ -61,6 +75,9 @@ _CARD_COLUMNS = (
 _CARD_SELECT = ", ".join("c." + column.strip() for column in _CARD_COLUMNS.split(","))
 _NOTE_COLUMNS = "id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data"
 _REVLOG_COLUMNS = "id, cid, usn, ease, ivl, lastIvl, factor, time, type"
+_REVLOG_SELECT = ", ".join(
+    "r." + column.strip() for column in _REVLOG_COLUMNS.split(",")
+)
 
 
 def collection_id(col: Collection) -> str:
@@ -131,7 +148,12 @@ def _card_data(data: str) -> str:
     if not isinstance(parsed, dict):
         # Anki reads invalid card data as empty.
         return "{}"
-    kept = {key: value for key, value in parsed.items() if key in CARD_DATA_KEYS}
+    kept = {
+        key: value
+        for key, value in parsed.items()
+        # bool is a subclass of int, so the exact type is checked.
+        if type(value) in CARD_DATA_KEYS.get(key, ())
+    }
     if kept == parsed:
         return data
     return json.dumps(kept, separators=(",", ":"))
@@ -165,7 +187,8 @@ class _CampaignCopy:
         anonymize_decks(decks)
         self.insert("decks", "id, name, mtime_secs, usn, common, kind", decks)
         self.copy_deck_configs(decks)
-        self.copy_cards_notes_and_revlog()
+        self.copy_cards_and_notes()
+        self.copy_revlog()
 
     def insert(self, table: str, columns: str, rows: List[Sequence[Any]]) -> None:
         if rows:
@@ -201,9 +224,10 @@ class _CampaignCopy:
                 is_shared = _config_key(field_config, field[2]) in choice["flds"]
                 shared.append(is_shared)
                 field_config.description = ""
-                if not is_shared:
-                    field_config.other = b""
+                # Add-ons keep their own data here, such as local paths.
+                field_config.other = b""
                 field[3] = _blob(field_config)
+            # Anki's `sortf`.
             self.fields_by_type[mid] = (config.sort_field_idx, shared)
             templates = [
                 list(template)
@@ -218,6 +242,7 @@ class _CampaignCopy:
                 template_config = _parse(Notetype.Template.Config, template[5])
                 if _config_key(template_config, template[2]) in choice["tmpls"]:
                     has_template = True
+                    template_config.other = b""
                     template[5] = _blob(template_config)
                 else:
                     template[5] = _blob(Notetype.Template.Config())
@@ -295,7 +320,7 @@ class _CampaignCopy:
             configs.append(config)
         self.insert("deck_config", "id, name, mtime_secs, usn, config", configs)
 
-    def copy_cards_notes_and_revlog(self) -> None:
+    def copy_cards_and_notes(self) -> None:
         copied_notes: Set[int] = set()
         last_card = -(2**63)
         while True:
@@ -318,11 +343,21 @@ class _CampaignCopy:
             for card in cards:
                 card[17] = _card_data(card[17])
             self.insert("cards", _CARD_COLUMNS, cards)
+
+    def copy_revlog(self) -> None:
+        # Paged by review on its own, since one card can have a long history.
+        last_review = -(2**63)
+        while True:
             revlog = self.source.all(
-                f"select {_REVLOG_COLUMNS} from revlog"
-                " where cid in (select value from json_each(?))",
-                _ids(card[0] for card in cards),
+                f"select {_REVLOG_SELECT} {_SELECTED_REVLOG}"
+                " and r.id > ? order by r.id limit ?",
+                *self.args,
+                last_review,
+                BATCH_SIZE,
             )
+            if not revlog:
+                return
+            last_review = revlog[-1][0]
             self.insert("revlog", _REVLOG_COLUMNS, revlog)
 
     def copy_notes(self, note_ids: Set[int]) -> None:
@@ -337,19 +372,19 @@ class _CampaignCopy:
             note = list(row)
             sort_idx, shared = self.fields_by_type[note[2]]
             fields = note[6].split("\x1f")
-            # Keep the stored sort field and checksum, and replace only the
-            # cleared ones with those of an empty field.
-            sort_field, checksum = note[7], note[8]
-            for index, value in enumerate(fields):
-                if not (index < len(shared) and shared[index]) and value:
+            for index in range(len(fields)):
+                if not (index < len(shared) and shared[index]):
                     fields[index] = ""
-                    if index == 0:
-                        checksum = EMPTY_FIELD_CHECKSUM
-                    if index == sort_idx:
-                        sort_field = ""
             note[5] = ""
             note[6] = "\x1f".join(fields)
-            note[7], note[8] = sort_field, checksum
+            # Rows are copied as stored, so Anki does not recompute the sort
+            # field and checksum. The stored ones are kept for shared fields,
+            # and replaced whenever their field is excluded: a stale cache
+            # can hold text the field no longer has.
+            if not (sort_idx < len(shared) and shared[sort_idx]):
+                note[7] = ""
+            if not (shared and shared[0]):
+                note[8] = EMPTY_FIELD_CHECKSUM
             # Anki writes note flags and data as 0 and "" (unused columns).
             note[9], note[10] = 0, ""
             notes.append(note)
