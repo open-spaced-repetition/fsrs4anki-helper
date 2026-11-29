@@ -40,6 +40,13 @@ _UUID4 = re.compile(
 BATCH_SIZE = 2000
 # The card data keys stock Anki writes, without custom data ("cd").
 CARD_DATA_KEYS = ("pos", "s", "d", "dr", "decay", "lrt")
+# The preset's optimizer search: `weight_search` in Anki 23.12 to 24.06,
+# `param_search` from 24.11. Anki 23.10 has neither.
+PRESET_SEARCH_FIELDS = [
+    name
+    for name in ("weight_search", "param_search")
+    if name in DeckConfig.Config.DESCRIPTOR.fields_by_name
+]
 # Rust's field_checksum(""): the first 4 bytes of sha1("") as a big-endian u32.
 EMPTY_FIELD_CHECKSUM = int.from_bytes(sha1(b"").digest()[:4], "big")
 
@@ -283,8 +290,8 @@ class _CampaignCopy:
             inner = _parse(DeckConfig.Config, config[4])
             config[1] = f"Preset {config[0]}"
             # Optimizer searches usually name decks or tags.
-            if "param_search" in DeckConfig.Config.DESCRIPTOR.fields_by_name:
-                inner.param_search = ""
+            for name in PRESET_SEARCH_FIELDS:
+                setattr(inner, name, "")
             # Stock Anki keeps add-on and unknown preset options here.
             inner.other = b""
             config[4] = _blob(inner)

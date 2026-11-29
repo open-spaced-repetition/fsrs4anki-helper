@@ -41,6 +41,15 @@ from campaign.sharing import (
 )
 
 
+# The preset optimizer search: weight_search in Anki 23.12 to 24.06,
+# param_search from 24.11, none in 23.10.
+SEARCH_FIELDS = [
+    name
+    for name in ("weight_search", "param_search")
+    if name in DeckConfig.Config.DESCRIPTOR.fields_by_name
+]
+
+
 def _decompress(data):
     """The zstd-compressed collection, or None without a zstd module."""
     try:
@@ -220,7 +229,8 @@ class CampaignExportCase(unittest.TestCase):
         inner = DeckConfig.Config.FromString(blob(row[0]))
         inner.desired_retention = 0.83
         inner.new_per_day = 7
-        inner.param_search = "private-paramsearch-8672"
+        for name in SEARCH_FIELDS:
+            setattr(inner, name, "private-paramsearch-8672")
         inner.other = json.dumps(
             {
                 "jschoreels.deckoptions": {"intraday_learning_mix": 1},
@@ -321,7 +331,8 @@ class CampaignExportCase(unittest.TestCase):
         self.assertEqual(copied_inner.other, b"")
         expected = DeckConfig.Config()
         expected.CopyFrom(inner)
-        expected.param_search = ""
+        for name in SEARCH_FIELDS:
+            setattr(expected, name, "")
         expected.other = b""
         self.assertEqual(copied_inner, expected)
 
