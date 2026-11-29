@@ -12,14 +12,18 @@ from __future__ import annotations
 
 import logging
 import re
+import socket
 from functools import partial
 from http.cookiejar import DefaultCookiePolicy
 from pathlib import Path
-from threading import Event, Thread
-from typing import Any, Callable, Dict, Optional, Sequence
+from threading import Event, Lock, Thread
+from typing import Any, Callable, Dict, List, Optional, Sequence
 from urllib.parse import urljoin
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.connection import HTTPConnection, HTTPSConnection
+from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 
 DROPBOX_UPLOAD_PREFIX = "https://content.dropboxapi.com/apitul/1/"
 # A stalled address fails over to the next one for the same hostname.
@@ -40,6 +44,91 @@ class CampaignStatusError(ValueError):
 
 class UploadCancelled(Exception):
     pass
+
+
+class _Connections:
+    """The live sockets of one upload, so cancelling can interrupt a request
+    blocked on the network. Shutting a socket down makes the worker's pending
+    send or receive fail at once; it does not wait for anything."""
+
+    def __init__(self, cancelled: Event) -> None:
+        self.cancelled = cancelled
+        self._lock = Lock()
+        self._sockets: List[socket.socket] = []
+
+    def add(self, sock: socket.socket) -> None:
+        with self._lock:
+            self._sockets.append(sock)
+        # A connection opened while cancelling must not survive it.
+        if self.cancelled.is_set():
+            self.abort()
+
+    def discard(self, sock: socket.socket) -> None:
+        with self._lock:
+            if sock in self._sockets:
+                self._sockets.remove(sock)
+
+    def abort(self) -> None:
+        with self._lock:
+            sockets = list(self._sockets)
+        for sock in sockets:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                # Already closed, or detached by the TLS wrapper.
+                pass
+
+
+def _tracked(base: type, connections: _Connections) -> type:
+    class Tracked(base):  # type: ignore[valid-type, misc]
+        def _new_conn(self) -> socket.socket:
+            # The plain socket: covers a proxy's reply to CONNECT.
+            sock = super()._new_conn()
+            self._track(sock)
+            return sock
+
+        def connect(self) -> None:
+            super().connect()
+            # The final socket, wrapped in TLS for HTTPS.
+            if self.sock is not None:
+                self._track(self.sock)
+
+        def _track(self, sock: socket.socket) -> None:
+            self.__dict__.setdefault("_campaign_sockets", []).append(sock)
+            connections.add(sock)
+
+        def close(self) -> None:
+            for sock in self.__dict__.pop("_campaign_sockets", []):
+                connections.discard(sock)
+            super().close()
+
+    return Tracked
+
+
+class _TrackingAdapter(HTTPAdapter):
+    """Open every connection, direct or through a proxy, with tracked sockets."""
+
+    def __init__(self, connections: _Connections) -> None:
+        class HTTPPool(HTTPConnectionPool):
+            ConnectionCls = _tracked(HTTPConnection, connections)
+
+        class HTTPSPool(HTTPSConnectionPool):
+            ConnectionCls = _tracked(HTTPSConnection, connections)
+
+        self._pool_classes = {"http": HTTPPool, "https": HTTPSPool}
+        super().__init__()
+
+    def init_poolmanager(self, *args: Any, **kwargs: Any) -> None:
+        super().init_poolmanager(*args, **kwargs)
+        self.poolmanager.pool_classes_by_scheme = self._pool_classes
+
+    def proxy_manager_for(self, proxy: str, **proxy_kwargs: Any) -> Any:
+        manager = super().proxy_manager_for(proxy, **proxy_kwargs)
+        # SOCKS proxies need their own pool classes: they are not tracked and
+        # a cancelled request there ends with the timeouts.
+        if not proxy.lower().startswith("socks"):
+            manager.pool_classes_by_scheme = self._pool_classes
+        return manager
 
 
 def _transient(exc: Exception) -> bool:
@@ -172,6 +261,8 @@ class _Sender:
             try:
                 return attempt()
             except Exception as exc:
+                if self.cancelled.is_set():
+                    raise UploadCancelled() from None
                 if not _transient(exc):
                     raise
                 # Network exceptions can include the private upload URL.
@@ -192,11 +283,16 @@ def send_archive(
     direct_limit: int,
     progress: Callable[[int], None],
     cancelled: Optional[Event] = None,
+    connections: Optional[_Connections] = None,
 ) -> bool:
     """Upload `path`. True only once Dropbox returns a content hash."""
     cancelled = cancelled or Event()
+    connections = connections or _Connections(cancelled)
     size = path.stat().st_size
     with requests.Session() as session:
+        adapter = _TrackingAdapter(connections)
+        session.mount("http://", adapter)
+        session.mount("https://", adapter)
         session.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
         sender = _Sender(session, path, size, progress, cancelled)
         if size <= direct_limit:
@@ -272,6 +368,7 @@ class CampaignUpload:
         self.on_released = on_released
         self.failed = False
         self.cancelled = Event()
+        self.connections = _Connections(self.cancelled)
         self.released = Event()
         self.thread = Thread(target=self._run, name="campaign-upload", daemon=True)
 
@@ -279,7 +376,9 @@ class CampaignUpload:
         self.thread.start()
 
     def cancel(self) -> None:
+        """Stop at once: a request waiting on the network fails immediately."""
         self.cancelled.set()
+        self.connections.abort()
 
     def _run(self) -> None:
         try:
@@ -291,10 +390,14 @@ class CampaignUpload:
                     self.direct_limit,
                     self.on_progress,
                     self.cancelled,
+                    self.connections,
                 )
             except UploadCancelled:
                 return
             except Exception as exc:
+                if self.cancelled.is_set():
+                    # The aborted connection, not a failed upload.
+                    return
                 # Network exceptions can include the private upload URL.
                 logger.warning("Campaign upload failed (%s)", type(exc).__name__)
                 success = False

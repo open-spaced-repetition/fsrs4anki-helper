@@ -318,39 +318,71 @@ class WorkerTests(UploadCase):
         self.assertEqual(events["done"], [False])
         self.assertTrue(worker.failed)
 
-    def test_cancel_while_waiting_for_a_reply_skips_the_result(self):
-        for waiting_for in ("link", "chunk"):
+    def test_cancel_aborts_a_request_waiting_for_its_reply(self):
+        # The fake broker holds each reply far longer than the test allows.
+        cases = {
+            "link": (100, ["/v1/upload-link"]),
+            "session": (4, ["/v1/upload-session"]),
+            "chunk": (4, ["/v1/upload-session", "/v1/upload-chunk"]),
+            "direct upload": (100, ["/v1/upload-link", "/collection"]),
+        }
+        for waiting_for, (direct_limit, paths) in cases.items():
             with self.subTest(waiting_for=waiting_for):
-                waiting, answer = Event(), Event()
-
-                def reply(handler, body, waiting_for=waiting_for):
-                    if handler.path == "/v1/upload-session":
-                        return 200, {"session": "token", "offset": 0, "chunk_size": 4}
-                    waiting.set()
-                    answer.wait(5)
-                    if handler.path == "/v1/upload-link":
-                        return 200, {"link": broker.origin + "/collection"}
-                    return 200, {"session": "token", "offset": 4, "chunk_size": 4}
-
-                broker = self.serve(reply)
-                worker, events, released = self.start(
-                    broker, 4 if waiting_for == "chunk" else 100
-                )
-                self.assertTrue(waiting.wait(5))
-                started = time.monotonic()
-                worker.cancel()
-                answer.set()
-                self.assertTrue(released.wait(5))
-                self.assertLess(time.monotonic() - started, 2)
-                self.assertEqual(events["done"], [])
-                self.assertFalse(worker.failed)
+                broker = self.serve(None)
+                broker.reply = self.holding_reply(broker, paths[-1])
+                self.assert_cancel_is_prompt(broker, direct_limit)
                 # Nothing else is sent once cancelled.
-                self.assertEqual(
-                    broker.paths(),
-                    ["/v1/upload-link"]
-                    if waiting_for == "link"
-                    else ["/v1/upload-session", "/v1/upload-chunk"],
-                )
+                self.assertEqual(broker.paths(), paths)
+
+    def test_cancel_aborts_a_request_through_a_proxy(self):
+        broker = self.serve(None)
+        # The fake broker also acts as the HTTP proxy for an unresolvable host.
+        broker.reply = self.holding_reply(broker, "http://campaign.test/v1/upload-link")
+        proxy = {"http_proxy": broker.origin, "HTTP_PROXY": broker.origin}
+        with patch.dict(os.environ, {**proxy, "no_proxy": "", "NO_PROXY": ""}):
+            self.assert_cancel_is_prompt(
+                broker, 100, broker_url="http://campaign.test/v1/upload-link"
+            )
+        self.assertEqual(broker.paths(), ["http://campaign.test/v1/upload-link"])
+
+    def holding_reply(self, broker, held_path):
+        self.waiting, release = Event(), Event()
+        self.addCleanup(release.set)
+
+        def reply(handler, body):
+            if handler.path == held_path:
+                self.waiting.set()
+                release.wait(60)
+                return None
+            if handler.path == "/v1/upload-session":
+                return 200, {"session": "token", "offset": 0, "chunk_size": 4}
+            return 200, {"link": broker.origin + "/collection"}
+
+        return reply
+
+    def assert_cancel_is_prompt(self, broker, direct_limit, broker_url=None):
+        released = Event()
+        done = []
+        worker = upload.CampaignUpload(
+            self.archive,
+            broker_url or broker.origin + "/v1/upload-link",
+            {},
+            direct_limit,
+            on_progress=lambda _: None,
+            on_done=done.append,
+            on_released=released.set,
+        )
+        worker.start()
+        self.assertTrue(self.waiting.wait(5))
+        started = time.monotonic()
+        worker.cancel()
+        self.assertLess(time.monotonic() - started, 0.1, "cancel() blocked")
+        self.assertTrue(released.wait(1), "on_released did not fire within 1 s")
+        self.assertLess(time.monotonic() - started, 1)
+        worker.thread.join(1)
+        self.assertFalse(worker.thread.is_alive())
+        self.assertEqual(done, [])
+        self.assertFalse(worker.failed)
 
     def test_cancel_while_sending_stops_reading_the_archive(self):
         # Large enough to take several reads.
