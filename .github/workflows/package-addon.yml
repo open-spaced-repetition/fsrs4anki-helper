@@ -35,7 +35,7 @@ jobs:
         run: >
           python -m compileall -q
           __init__.py utils.py dsr_state.py sync_hook.py stats.py
-          configuration.py i18n.py steps.py browser schedule
+          configuration.py i18n.py steps.py browser schedule campaign
           python_i18n/i18n scripts
 
       - name: Test sibling dispersion

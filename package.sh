@@ -37,6 +37,7 @@ rm -f "$OUT_FILE"
         browser/browser.py \
         browser/custom_columns.py \
         schedule/ \
+        campaign/ \
         locale/ \
         python_i18n/i18n/ \
         manifest.json \

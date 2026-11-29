@@ -26,6 +26,7 @@ from .stats import init_stats
 from .browser.browser import init_browser
 from .configuration import Config, run_on_configuration_change
 from .i18n import t
+from .campaign import setup as setup_campaign
 
 """
 Acknowledgement to Arthur Milchior, Carlos Duarte and oakkitten.
@@ -347,3 +348,5 @@ init_stats()
 init_browser()
 init_review_hook()
 init_dsr_status_hook()
+
+setup_campaign(__name__)

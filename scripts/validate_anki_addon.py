@@ -20,6 +20,7 @@ REQUIRED_FILES = {
     "browser/browser.py",
     "browser/custom_columns.py",
     "schedule/__init__.py",
+    "campaign/__init__.py",
     "locale/en_US.json",
     "python_i18n/i18n/__init__.py",
     "manifest.json",
