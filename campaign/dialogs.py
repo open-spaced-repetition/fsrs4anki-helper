@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, List, Optional, Sequence, Tuple
 from anki.httpclient import HttpClient
 from anki.utils import int_time
 from aqt.qt import (
+    QAction,
     QCheckBox,
     QDialog,
     QDialogButtonBox,
@@ -105,6 +106,22 @@ def setup_support_menu(mw: AnkiQt) -> None:
     """Add a top-level Support menu before Help, as in the fork."""
     menu = QMenu(t("campaign-support"), mw)
     mw.form.menubar.insertMenu(mw.form.menuHelp.menuAction(), menu)
+    fill_campaign_menu(mw, menu)
+
+
+def setup_helper_menu(mw: AnkiQt, helper_menu: QMenu, after: QAction) -> None:
+    """Add the same actions as a submenu of the add-on's menu, after `after`."""
+    submenu = QMenu(t("campaign-helper-submenu"), helper_menu)
+    actions = helper_menu.actions()
+    following = actions.index(after) + 1
+    if following < len(actions):
+        helper_menu.insertMenu(actions[following], submenu)
+    else:
+        helper_menu.addMenu(submenu)
+    fill_campaign_menu(mw, submenu)
+
+
+def fill_campaign_menu(mw: AnkiQt, menu: QMenu) -> None:
     upload = menu.addAction(t("campaign-upload"))
     sharing = menu.addAction(t("campaign-preferences"))
     details = menu.addAction(t("campaign-details"))

@@ -349,4 +349,4 @@ init_browser()
 init_review_hook()
 init_dsr_status_hook()
 
-setup_campaign(__name__)
+setup_campaign(__name__, menu_for_helper, menu_export_dataset)

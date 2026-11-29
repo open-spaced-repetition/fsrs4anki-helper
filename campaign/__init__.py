@@ -14,6 +14,10 @@ from __future__ import annotations
 import importlib.util
 import logging
 from concurrent.futures import Future
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from aqt.qt import QAction, QMenu
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +27,11 @@ OWNER_ATTRIBUTE = "donation_campaign_owner"
 FORK_MODULE = "aqt.donation_campaign"
 
 
-def setup(owner: str) -> None:
+def setup(owner: str, helper_menu: QMenu, after: QAction) -> None:
+    """Run the campaign unless Anki or another add-on already does.
+
+    Only then are the Support menu and a submenu of `helper_menu`, placed
+    after the `after` action, added."""
     from aqt import gui_hooks, mw
 
     current = getattr(mw, OWNER_ATTRIBUTE, None)
@@ -39,6 +47,7 @@ def setup(owner: str) -> None:
     from . import dialogs, transfer
 
     dialogs.setup_support_menu(mw)
+    dialogs.setup_helper_menu(mw, helper_menu, after)
     gui_hooks.profile_will_close.append(transfer.cancel_active)
     gui_hooks.profile_did_open.append(lambda: _on_profile_open(mw))
 

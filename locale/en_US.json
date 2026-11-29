@@ -245,6 +245,7 @@
     "campaign-upload-failed": "Dropbox did not confirm the donation. You can try again when you reopen this profile in a day.",
     "campaign-large-monthly-consent": "This collection exceeds 150 MB. To continue monthly donations, allow Anki to send large collections in chunks through the campaign’s Cloudflare service to Dropbox. You can turn off monthly uploads in the Support menu.",
     "campaign-support": "Support",
+    "campaign-helper-submenu": "Anki-RWKV data campaign",
     "campaign-stop-monthly": "Turn off monthly collection uploads",
     "campaign-unavailable": "The campaign is unavailable. Please check your connection and try again later.",
     "campaign-later": "Later",
