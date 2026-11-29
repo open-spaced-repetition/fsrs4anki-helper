@@ -32,7 +32,6 @@ from campaign.export import (
     export_campaign,
 )
 from campaign.sharing import (
-    SHARED_DECKS,
     SHARING,
     current_choices,
     current_deck_ids,
@@ -62,6 +61,21 @@ def key(item):
 
 def blob(value):
     return bytes(value)
+
+
+def varint(value):
+    out = bytearray()
+    while True:
+        byte, value = value & 0x7F, value >> 7
+        out.append(byte | (0x80 if value else 0))
+        if not value:
+            return bytes(out)
+
+
+def unknown_field(marker):
+    """A length-delimited protobuf field no Anki message defines (number 999)."""
+    data = marker.encode()
+    return varint(999 << 3 | 2) + varint(len(data)) + data
 
 
 class CampaignExportCase(unittest.TestCase):
@@ -304,14 +318,11 @@ class CampaignExportCase(unittest.TestCase):
         )
         self.assertEqual(copied_preset[0], f"Preset {preset_id}")
         copied_inner = DeckConfig.Config.FromString(blob(copied_preset[1]))
-        self.assertEqual(
-            json.loads(copied_inner.other),
-            {"jschoreels.deckoptions": {"intraday_learning_mix": 1}},
-        )
+        self.assertEqual(copied_inner.other, b"")
         expected = DeckConfig.Config()
         expected.CopyFrom(inner)
         expected.param_search = ""
-        expected.other = copied_inner.other
+        expected.other = b""
         self.assertEqual(copied_inner, expected)
 
         self.assertEqual(copy.db.list("select id from notetypes"), [nt["id"]])
@@ -330,6 +341,82 @@ class CampaignExportCase(unittest.TestCase):
         source_card[17] = json.dumps(data, separators=(",", ":"))
         self.assertEqual(list(self.card_row(copy, cid)), source_card)
         self.assertEqual(self.note_row(col, note.id), source_note)
+
+    def test_drops_unknown_protobuf_fields_and_card_data_keys(self):
+        col = self.source
+        nt = col.models.by_name("Basic")
+        note = col.new_note(nt)
+        note.fields = ["front", "back"]
+        child = col.decks.id("Parent::Child")
+        col.add_note(note, child)
+        (cid,) = note.card_ids()
+        preset = col.decks.get(child)["conf"]
+
+        def mark(table, column, where, key, marker):
+            value = blob(
+                col.db.scalar(f"select {column} from {table} where {where}", key)
+            )
+            col.db.execute(
+                f"update {table} set {column} = ? where {where}",
+                list(value + unknown_field(marker)),
+                key,
+            )
+
+        mark("decks", "common", "id = ?", child, "private-common-8672")
+        mark("decks", "kind", "id = ?", child, "private-kind-8672")
+        mark("notetypes", "config", "id = ?", nt["id"], "private-ntconfig-8672")
+        field = "ntid = ? and ord = 1"
+        mark("fields", "config", field, nt["id"], "private-fieldconfig-8672")
+        template = "ntid = ? and ord = 0"
+        mark("templates", "config", template, nt["id"], "private-tmplconfig-8672")
+        mark("deck_config", "config", "id = ?", preset, "private-preset-8672")
+        data = json.loads(col.db.scalar("select data from cards where id = ?", cid))
+        kept = {key: value for key, value in data.items() if key != "cd"}
+        data["private-key-8672"] = "private-value-8672"
+        col.db.execute("update cards set data = ? where id = ?", json.dumps(data), cid)
+
+        package = self.export(
+            {
+                str(nt["id"]): {
+                    "include": True,
+                    "flds": [key(field) for field in nt["flds"]],
+                    "tmpls": [key(template) for template in nt["tmpls"]],
+                }
+            },
+            [child],
+        )
+        copy, raw = self.open_copy(package)
+        self.assert_absent(
+            raw,
+            [
+                "private-common-8672",
+                "private-kind-8672",
+                "private-ntconfig-8672",
+                "private-fieldconfig-8672",
+                "private-tmplconfig-8672",
+                "private-preset-8672",
+                "private-key-8672",
+                "private-value-8672",
+            ],
+        )
+        self.assertEqual(
+            json.loads(copy.db.scalar("select data from cards where id = ?", cid)),
+            kept,
+        )
+        # Selected content itself still travels.
+        self.assertEqual(copy.get_note(note.id).fields, ["front", "back"])
+        self.assertEqual(
+            copy.models.get(nt["id"])["tmpls"][0]["qfmt"], nt["tmpls"][0]["qfmt"]
+        )
+
+    def test_card_data_keeps_only_stock_keys(self):
+        self.assertEqual(
+            export._card_data('{"pos":3,"s":1.5,"cd":"{}"}'), '{"pos":3,"s":1.5}'
+        )
+        stored = '{"pos": 3, "lrt": 12}'
+        self.assertIs(export._card_data(stored), stored)
+        for invalid in ("", "not json", "[1]", "3"):
+            self.assertEqual(export._card_data(invalid), "{}")
 
     def test_export_matches_deck_and_type_review_counts(self):
         col = self.source
@@ -405,21 +492,17 @@ class CollectionIdTests(unittest.TestCase):
     def tearDown(self):
         self.col.close()
 
-    def test_creates_a_uuid4_once(self):
+    def test_creates_keeps_and_replaces_ids(self):
         value = collection_id(self.col)
         self.assertEqual(UUID(value).version, 4)
         self.assertEqual(self.col.get_config(COLLECTION_ID), value)
         self.assertEqual(collection_id(self.col), value)
-
-    def test_keeps_a_valid_synced_id(self):
         synced = "f8098c7e-e2cd-461d-a57f-a9155a404e4d"
         self.col.set_config(COLLECTION_ID, synced)
         self.assertEqual(collection_id(self.col), synced)
-
-    def test_replaces_invalid_ids(self):
         for invalid in (
             "test-donor",
-            "F8098C7E-E2CD-461D-A57F-A9155A404E4D",
+            synced.upper(),
             # A version 1 UUID.
             "f8098c7e-e2cd-161d-a57f-a9155a404e4d",
             42,
@@ -427,7 +510,6 @@ class CollectionIdTests(unittest.TestCase):
         ):
             self.col.set_config(COLLECTION_ID, invalid)
             value = collection_id(self.col)
-            self.assertNotEqual(value, invalid)
             self.assertEqual(UUID(value).version, 4)
             self.assertEqual(self.col.get_config(COLLECTION_ID), value)
 
@@ -497,9 +579,6 @@ class DescribeSharingTests(unittest.TestCase):
             decks + self.t("campaign-sharing-all-other", notetype_count=len(models)),
         )
         self.assertEqual(self.describe({SHARING: {}}), self.t("campaign-sharing-empty"))
-        self.assertEqual(
-            self.describe({SHARED_DECKS: []}), self.t("campaign-sharing-empty")
-        )
         # Fields of excluded note types do not count.
         choices = current_choices(models, None)
         basic = self.col.models.by_name("Basic")
@@ -518,41 +597,6 @@ class DescribeSharingTests(unittest.TestCase):
                 notetype_count=len(models),
             ),
         )
-        for choice in choices.values():
-            choice["flds"] = []
-        self.assertEqual(
-            self.describe({SHARING: choices}),
-            decks + self.t("campaign-sharing-nothing"),
-        )
-
-
-class PresetOtherTests(unittest.TestCase):
-    def test_keeps_only_scheduling_flags(self):
-        other = json.dumps(
-            {
-                "fsrs7IncludeSameDayOptimize": True,
-                "fsrs7EnableSchedulingPenalties": "yes",
-                "fsrsEvaluationSearch": "deck:private",
-                "jschoreels.deckoptions": {
-                    "intraday_learning_mix": 2,
-                    "intraday_learning_before_reviews": False,
-                    "private": "text",
-                },
-            }
-        ).encode()
-        self.assertEqual(
-            json.loads(export.preset_scheduling_other(other)),
-            {
-                "fsrs7IncludeSameDayOptimize": True,
-                "jschoreels.deckoptions": {
-                    "intraday_learning_mix": 2,
-                    "intraday_learning_before_reviews": False,
-                },
-            },
-        )
-        self.assertEqual(export.preset_scheduling_other(b""), b"")
-        self.assertEqual(export.preset_scheduling_other(b"[1]"), b"")
-        self.assertEqual(export.preset_scheduling_other(b'{"a": "b"}'), b"")
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, Callable, List, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 from anki.utils import int_time
 from aqt.errors import show_exception
@@ -30,7 +30,7 @@ from aqt.utils import show_info, tooltip
 from ..i18n import t
 from .dialogs import AUTO_UPLOAD, RELAY_CONSENT, REMINDER, CampaignDialog
 from .export import collection_id, export_campaign
-from .sharing import SHARED_DECKS, SHARING, Sharing, current_choices, current_deck_ids
+from .sharing import SHARED_DECKS, SHARING, current_choices, current_deck_ids
 from .upload import CampaignUpload
 
 if TYPE_CHECKING:
@@ -79,49 +79,6 @@ def prepare(mw: AnkiQt, *, automatic: bool, scheduled: bool = False) -> None:
     Transfer(mw, newest, automatic=automatic, scheduled=scheduled).start()
 
 
-def _export(
-    mw: AnkiQt,
-    path: Path,
-    choices: Sharing,
-    deck_ids: List[int],
-    collection_id: str,
-    on_success: Callable[[], None],
-    on_failure: Callable[[Exception], None],
-) -> None:
-    # No progress window: manual uploads show their own dialog, and scheduled
-    # uploads stay in the background. The export still holds the collection.
-    QueryOp(
-        parent=mw,
-        op=lambda col: export_campaign(
-            col, str(path), choices, deck_ids, collection_id
-        ),
-        success=lambda _: on_success(),
-    ).failure(on_failure).run_in_background()
-
-
-def _upload(
-    mw: AnkiQt,
-    path: Path,
-    collection_id: str,
-    on_progress: Callable[[int], None],
-    on_done: Callable[[bool], None],
-    on_released: Callable[[], None],
-) -> CampaignUpload:
-    # The upload thread reports through the UI thread.
-    def on_main(callback: Callable[..., None]) -> Callable[..., None]:
-        return lambda *args: mw.taskman.run_on_main(lambda: callback(*args))
-
-    return CampaignUpload(
-        path,
-        UPLOAD_BROKER,
-        {"X-Collection-ID": collection_id},
-        MAX_DIRECT_BYTES,
-        on_progress=on_main(on_progress),
-        on_done=on_main(on_done),
-        on_released=on_main(on_released),
-    )
-
-
 class TransferDialog(QDialog):
     """Progress of a manual upload, from export to receipt."""
 
@@ -167,7 +124,6 @@ class Transfer:
         self.needs_consent = False
         self.upload: Optional[CampaignUpload] = None
         self.dialog: Optional[TransferDialog] = None
-        self.removed = False
 
     def start(self) -> None:
         global _active
@@ -193,24 +149,26 @@ class Transfer:
             qconnect(self.dialog.rejected, self.cancel)
             self.dialog.open()
         self.exporting = True
-        _export(
-            self.mw,
-            self.path,
-            self.choices,
-            self.deck_ids,
-            self.collection_id,
-            self._exported,
-            self._export_failed,
-        )
+        path, choices, deck_ids = str(self.path), self.choices, self.deck_ids
+        # No progress window: manual uploads show their own dialog, and
+        # scheduled uploads stay in the background. The export still holds
+        # the collection.
+        QueryOp(
+            parent=self.mw,
+            op=lambda col: export_campaign(
+                col, path, choices, deck_ids, self.collection_id
+            ),
+            success=lambda _: self._exported(),
+        ).failure(self._export_failed).run_in_background()
 
     def _remove_directory(self) -> None:
         # The archive is removed once neither the export nor the upload thread
         # uses it. Waiting for the thread would block the UI on the network.
-        if self.removed or self.exporting:
+        if self.exporting:
             return
         if self.upload is not None and not self.upload.released.is_set():
             return
-        self.removed = True
+        # Removes the directory only the first time.
         self.directory.cleanup()
 
     def _close(self) -> None:
@@ -268,13 +226,19 @@ class Transfer:
                 self._close()
                 return
         dialog = self.dialog
-        self.upload = _upload(
-            self.mw,
+
+        # The upload thread reports through the UI thread.
+        def on_main(callback: Callable[..., None]) -> Callable[..., None]:
+            return lambda *args: self.mw.taskman.run_on_main(lambda: callback(*args))
+
+        self.upload = CampaignUpload(
             self.path,
-            self.collection_id,
-            lambda percent: self._progress(dialog, percent),
-            self._uploaded,
-            self._remove_directory,
+            UPLOAD_BROKER,
+            {"X-Collection-ID": self.collection_id},
+            MAX_DIRECT_BYTES,
+            on_progress=on_main(lambda percent: self._progress(dialog, percent)),
+            on_done=on_main(self._finish),
+            on_released=on_main(self._remove_directory),
         )
         if dialog is not None:
             dialog.show_progress(0)
@@ -283,9 +247,6 @@ class Transfer:
     def _progress(self, dialog: Optional[TransferDialog], percent: int) -> None:
         if dialog is not None and self.dialog is dialog:
             dialog.show_progress(percent)
-
-    def _uploaded(self, success: bool) -> None:
-        self._finish(success)
 
     def _finish(self, success: bool) -> None:
         if _active is not self:

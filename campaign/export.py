@@ -38,8 +38,8 @@ _UUID4 = re.compile(
 )
 # Rows copied per query, so a large collection is never held in memory at once.
 BATCH_SIZE = 2000
-# The only card data key with user-written content (v3 custom scheduling data).
-CUSTOM_DATA_KEY = "cd"
+# The card data keys stock Anki writes, without custom data ("cd").
+CARD_DATA_KEYS = ("pos", "s", "d", "dr", "decay", "lrt")
 # Rust's field_checksum(""): the first 4 bytes of sha1("") as a big-endian u32.
 EMPTY_FIELD_CHECKSUM = int.from_bytes(sha1(b"").digest()[:4], "big")
 
@@ -68,8 +68,11 @@ def collection_id(col: Collection) -> str:
 
 
 def _parse(message_type: Any, value: Sequence[int]) -> Any:
-    # The database proxy passes blobs as JSON lists of byte values.
-    return message_type.FromString(bytes(value))
+    # The database proxy passes blobs as JSON lists of byte values. Rust drops
+    # fields it does not know when it decodes; Python protobuf keeps them.
+    message = message_type.FromString(bytes(value))
+    message.DiscardUnknownFields()
+    return message
 
 
 def _blob(message: Any) -> List[int]:
@@ -82,40 +85,6 @@ def _ids(values: Any) -> str:
 
 def _placeholders(columns: str) -> str:
     return ", ".join("?" for _ in columns.split(","))
-
-
-def preset_scheduling_other(other: bytes) -> bytes:
-    """Keep only the scheduling flags read straight from a preset's `other` JSON.
-
-    Ported as-is from the fork. Stock Anki keeps fork preset fields in `other`
-    too; they are dropped here, as everything but these flags."""
-    try:
-        source = json.loads(other)
-    except ValueError:
-        return b""
-    if not isinstance(source, dict):
-        return b""
-    kept: Dict[str, Any] = {
-        key: source[key]
-        for key in (
-            "fsrs7IncludeSameDayOptimize",
-            "fsrs7IncludeSameDayEvaluate",
-            "fsrs7EnableSchedulingPenalties",
-        )
-        if isinstance(source.get(key), bool)
-    }
-    deck_options = source.get("jschoreels.deckoptions")
-    if isinstance(deck_options, dict):
-        options = {
-            key: deck_options[key]
-            for key in ("intraday_learning_mix", "intraday_learning_before_reviews")
-            if isinstance(deck_options.get(key), (bool, int, float))
-        }
-        if options:
-            kept["jschoreels.deckoptions"] = options
-    if not kept:
-        return b""
-    return json.dumps(kept, separators=(",", ":")).encode()
 
 
 def anonymize_decks(decks: List[List[Any]]) -> None:
@@ -148,27 +117,24 @@ def anonymize_decks(decks: List[List[Any]]) -> None:
         row[5] = _blob(kind)
 
 
-def _without_custom_data(data: str) -> str:
-    """Remove card custom data and leave the rest of the card data as stored."""
-    if not data:
-        return data
+def _card_data(data: str) -> str:
+    """Keep only the card data stock Anki writes, which drops custom data."""
     try:
         parsed = json.loads(data)
     except ValueError:
+        parsed = None
+    if not isinstance(parsed, dict):
         # Anki reads invalid card data as empty.
         return "{}"
-    if not isinstance(parsed, dict):
-        return "{}"
-    if CUSTOM_DATA_KEY not in parsed:
+    kept = {key: value for key, value in parsed.items() if key in CARD_DATA_KEYS}
+    if kept == parsed:
         return data
-    del parsed[CUSTOM_DATA_KEY]
-    return json.dumps(parsed, separators=(",", ":"))
+    return json.dumps(kept, separators=(",", ":"))
 
 
-def _field_key(field_row: Sequence[Any], config: Notetype.Field.Config) -> str:
+def _config_key(config: Any, name: str) -> str:
     # Field and template ids appeared in Anki 23.10 and may be unset.
-    field_id = config.id if config.HasField("id") else None
-    return sharing_key(field_id, field_row[2])
+    return sharing_key(config.id if config.HasField("id") else None, name)
 
 
 class _CampaignCopy:
@@ -227,7 +193,7 @@ class _CampaignCopy:
             shared = []
             for field in fields:
                 field_config = _parse(Notetype.Field.Config, field[3])
-                is_shared = _field_key(field, field_config) in choice["flds"]
+                is_shared = _config_key(field_config, field[2]) in choice["flds"]
                 shared.append(is_shared)
                 field_config.description = ""
                 if not is_shared:
@@ -245,11 +211,9 @@ class _CampaignCopy:
             has_template = False
             for template in templates:
                 template_config = _parse(Notetype.Template.Config, template[5])
-                template_id = (
-                    template_config.id if template_config.HasField("id") else None
-                )
-                if sharing_key(template_id, template[2]) in choice["tmpls"]:
+                if _config_key(template_config, template[2]) in choice["tmpls"]:
                     has_template = True
+                    template[5] = _blob(template_config)
                 else:
                     template[5] = _blob(Notetype.Template.Config())
             if not has_template:
@@ -321,7 +285,8 @@ class _CampaignCopy:
             # Optimizer searches usually name decks or tags.
             if "param_search" in DeckConfig.Config.DESCRIPTOR.fields_by_name:
                 inner.param_search = ""
-            inner.other = preset_scheduling_other(inner.other)
+            # Stock Anki keeps add-on and unknown preset options here.
+            inner.other = b""
             config[4] = _blob(inner)
             configs.append(config)
         self.insert("deck_config", "id, name, mtime_secs, usn, config", configs)
@@ -347,7 +312,7 @@ class _CampaignCopy:
             copied_notes.update(note_ids)
             self.copy_notes(note_ids)
             for card in cards:
-                card[17] = _without_custom_data(card[17])
+                card[17] = _card_data(card[17])
             self.insert("cards", _CARD_COLUMNS, cards)
             revlog = self.source.all(
                 f"select {_REVLOG_COLUMNS} from revlog"
@@ -389,14 +354,10 @@ class _CampaignCopy:
 
 def _prepare_snapshot(snapshot: Collection) -> None:
     db = snapshot.db
-    assert db is not None
     # The snapshot is discarded if the export fails, so it needs no crash
-    # safety. This is only a speed-up, so failures are ignored.
-    for pragma in ("pragma journal_mode = memory", "pragma synchronous = off"):
-        try:
-            db.execute(pragma)
-        except Exception:
-            pass
+    # safety.
+    db.execute("pragma journal_mode = memory")
+    db.execute("pragma synchronous = off")
     # A new collection starts with the stock note types. Only the selected
     # ones may be exported. The default deck and preset are required.
     for table in ("notetypes", "fields", "templates"):
@@ -412,7 +373,6 @@ def export_campaign(
 ) -> None:
     """Write the selected part of `col` to a media-free .colpkg at `path`."""
     source = col.db
-    assert source is not None
     creation_offset: Optional[int] = col.get_config("creationOffset", None)
     creation_stamp = source.scalar("select crt from col")
     with TemporaryDirectory(prefix="anki-campaign-") as directory:

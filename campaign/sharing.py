@@ -33,12 +33,13 @@ def sharing_key(id: Optional[int], name: str) -> str:
     return f"name:{name}"
 
 
-def _key(item: Dict[str, Any]) -> str:
+def item_key(item: Dict[str, Any]) -> str:
+    """The key of a field or template of a note type dict."""
     return sharing_key(item.get("id"), item["name"])
 
 
 def all_keys(model: Dict[str, Any], group: str) -> List[str]:
-    return [_key(item) for item in model[group]]
+    return [item_key(item) for item in model[group]]
 
 
 def current_choices(

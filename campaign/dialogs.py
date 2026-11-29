@@ -1,4 +1,4 @@
-"""Campaign invitation, sharing preferences and the Support menu.
+"""Campaign invitation, sharing preferences and the campaign menu.
 
 Ported from the Anki-RWKV fork (qt/aqt/donation_campaign.py and
 qt/aqt/donation_sharing.py), with the same profile keys and behaviour.
@@ -11,7 +11,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from html import escape
 from html.parser import HTMLParser
-from typing import TYPE_CHECKING, Any, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
 from anki.httpclient import HttpClient
 from anki.utils import int_time
@@ -47,8 +47,8 @@ from .sharing import (
     current_choices,
     current_deck_ids,
     describe_sharing,
+    item_key,
     review_counts,
-    sharing_key,
 )
 
 if TYPE_CHECKING:
@@ -102,26 +102,50 @@ def load_campaign() -> Optional[Campaign]:
         return Campaign(parser.url, totals)
 
 
-def setup_support_menu(mw: AnkiQt) -> None:
-    """Add a top-level Support menu before Help, as in the fork."""
-    menu = QMenu(t("campaign-support"), mw)
-    mw.form.menubar.insertMenu(mw.form.menuHelp.menuAction(), menu)
-    fill_campaign_menu(mw, menu)
+# The profile the campaign runs for, from profile_did_open until
+# profile_will_close, and the startup sync it waits for.
+_open_profile: Optional[Dict[str, Any]] = None
+_startup_sync: Optional[Future] = None
 
 
-def setup_helper_menu(mw: AnkiQt, helper_menu: QMenu, after: QAction) -> None:
-    """Add the same actions as a submenu of the add-on's menu, after `after`."""
-    submenu = QMenu(t("campaign-helper-submenu"), helper_menu)
+def on_profile_open(mw: AnkiQt) -> None:
+    global _open_profile, _startup_sync
+    _open_profile = mw.pm.profile
+    # Same guard as the fork's loadProfile.
+    if mw.restoring_backup:
+        return
+    # The invitation waits for the startup sync, as in the fork.
+    ready: Future = Future()
+    if mw.can_auto_sync():
+        _startup_sync = ready
+    else:
+        ready.set_result(None)
+    check_campaign(mw, profile_ready=ready)
+
+
+def on_sync_finished() -> None:
+    global _startup_sync
+    if _startup_sync is not None:
+        ready, _startup_sync = _startup_sync, None
+        ready.set_result(None)
+
+
+def on_profile_close() -> None:
+    # A campaign check finishing during quit or a profile switch shows nothing.
+    global _open_profile, _startup_sync
+    _open_profile = None
+    _startup_sync = None
+
+
+def setup_menu(mw: AnkiQt, helper_menu: QMenu, after: QAction) -> None:
+    """Add the campaign submenu to the add-on's menu, after `after`."""
+    menu = QMenu(t("campaign-helper-submenu"), helper_menu)
     actions = helper_menu.actions()
     following = actions.index(after) + 1
     if following < len(actions):
-        helper_menu.insertMenu(actions[following], submenu)
+        helper_menu.insertMenu(actions[following], menu)
     else:
-        helper_menu.addMenu(submenu)
-    fill_campaign_menu(mw, submenu)
-
-
-def fill_campaign_menu(mw: AnkiQt, menu: QMenu) -> None:
+        helper_menu.addMenu(menu)
     upload = menu.addAction(t("campaign-upload"))
     sharing = menu.addAction(t("campaign-preferences"))
     details = menu.addAction(t("campaign-details"))
@@ -136,11 +160,10 @@ def fill_campaign_menu(mw: AnkiQt, menu: QMenu) -> None:
         stop.setEnabled(profile is not None and profile.get(AUTO_UPLOAD) is True)
 
     def stop_monthly() -> None:
-        profile = mw.pm.profile
-        if profile is not None:
-            profile.pop(AUTO_UPLOAD, None)
-            profile.pop(RELAY_CONSENT, None)
-            mw.pm.save()
+        # Only enabled while a profile is open.
+        mw.pm.profile.pop(AUTO_UPLOAD, None)
+        mw.pm.profile.pop(RELAY_CONSENT, None)
+        mw.pm.save()
 
     qconnect(menu.aboutToShow, update)
     qconnect(upload.triggered, lambda: check_campaign(mw, manual=True))
@@ -173,11 +196,9 @@ def check_campaign(
 
         def prompt() -> None:
             if (
-                mw.pm.profile is profile
+                _open_profile is profile
                 and (manual or mw.state == "deckBrowser")
                 and mw.isEnabled()
-                # Anki 23.10 has no such attribute.
-                and not getattr(mw, "_unload_profile_and_exit_pending", False)
             ):
                 if profile.get(REMINDER, 0) != due:
                     return
@@ -521,7 +542,7 @@ class SharingDialog(QDialog):
             widget.clear()
             selected = choice[group]
             for item in model[group]:
-                key = sharing_key(item.get("id"), item["name"])
+                key = item_key(item)
                 entry = QListWidgetItem(item["name"])
                 entry.setData(Qt.ItemDataRole.UserRole, key)
                 entry.setCheckState(self._state(key in selected))

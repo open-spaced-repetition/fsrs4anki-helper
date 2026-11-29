@@ -46,12 +46,16 @@ class Broker:
                     # Close the connection without a response.
                     return
                 status, data = answer
-                self.send_response(status)
-                if status in (301, 302, 307):
-                    self.send_header("Location", broker.origin + "/elsewhere")
-                self.end_headers()
-                if data is not None:
-                    self.wfile.write(json.dumps(data).encode())
+                try:
+                    self.send_response(status)
+                    if status in (301, 302, 307):
+                        self.send_header("Location", broker.origin + "/elsewhere")
+                    self.end_headers()
+                    if data is not None:
+                        self.wfile.write(json.dumps(data).encode())
+                except OSError:
+                    # The client cancelled and closed the connection.
+                    pass
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
@@ -99,6 +103,7 @@ class UploadCase(unittest.TestCase):
             {"X-Collection-ID": "donor"},
             direct_limit,
             progress or (lambda _: None),
+            upload._Connections(Event()),
         )
 
     def chunked_reply(self, broker, chunk_size=8, receipt="ab" * 32):
@@ -242,12 +247,16 @@ class ProtocolTests(UploadCase):
             self.send(broker, 100)
         self.assertEqual(broker.paths(), ["/v1/upload-link", "/v1/upload-link"])
 
-    def test_invalid_link_is_rejected(self):
-        for link in ("https://www.dropbox.com/request/x", None, 42):
-            with self.subTest(link=link):
-                broker = self.serve(
-                    lambda handler, body, link=link: (200, {"link": link})
-                )
+    def test_invalid_link_reply_is_rejected(self):
+        for reply in (
+            {"link": "https://www.dropbox.com/request/x"},
+            {"link": None},
+            {"link": 42},
+            # Not a JSON object.
+            ["link"],
+        ):
+            with self.subTest(reply=reply):
+                broker = self.serve(lambda handler, body, reply=reply: (200, reply))
                 with self.assertRaises(ValueError):
                     self.send(broker, 100)
                 self.assertEqual(broker.paths(), ["/v1/upload-link"])
@@ -280,10 +289,47 @@ class ProtocolTests(UploadCase):
                 self.assertFalse(self.send(broker, 8))
                 self.assertEqual(broker.paths(), ["/v1/upload-session"])
 
-    def test_non_object_reply_is_rejected(self):
-        broker = self.serve(lambda handler, body: (200, ["link"]))
-        with self.assertRaises(ValueError):
-            self.send(broker, 100)
+    def test_upload_links_stay_out_of_the_logs(self):
+        def reply(handler, body):
+            if handler.path == "/v1/upload-link":
+                return 200, {"link": broker.origin + "/apitul/1/one-time-token"}
+            return 200, {"content-hash": "ab"}
+
+        broker = self.serve(reply)
+        with patch.object(
+            upload, "DROPBOX_UPLOAD_PREFIX", broker.origin + "/apitul/1/"
+        ):
+            with self.assertLogs("urllib3.connectionpool", "DEBUG") as logs:
+                self.assertTrue(self.send(broker, 100))
+        self.assertEqual(
+            broker.paths(), ["/v1/upload-link", "/apitul/1/one-time-token"]
+        )
+        # The broker call is still logged, the Dropbox link is not.
+        self.assertTrue(any("/v1/upload-link" in line for line in logs.output))
+        self.assertFalse(any("one-time-token" in line for line in logs.output))
+
+    def test_abort_never_raises_and_unwraps_tls_transports(self):
+        class Socket:
+            def __init__(self, error=None):
+                self.error, self.shut = error, False
+
+            def shutdown(self, how):
+                self.shut = True
+                if self.error:
+                    raise self.error
+
+        class Transport:
+            """Like urllib3's SSLTransport: no shutdown(), wraps a socket."""
+
+            def __init__(self, sock):
+                self.socket = sock
+
+        inner, closed = Socket(), Socket(OSError())
+        connections = upload._Connections(Event())
+        for sock in (Transport(inner), closed, object()):
+            connections.add(sock)
+        connections.abort()
+        self.assertTrue(inner.shut and closed.shut)
 
 
 class WorkerTests(UploadCase):
@@ -303,20 +349,17 @@ class WorkerTests(UploadCase):
             worker.start()
         return worker, events, released
 
-    def test_reports_success_then_releases(self):
-        broker = self.serve(None)
-        broker.reply = self.chunked_reply(broker)
-        worker, events, released = self.start(broker, 8)
-        self.assertTrue(released.wait(5))
-        self.assertEqual(events["done"], [True])
-        self.assertFalse(worker.failed)
-
-    def test_reports_failure(self):
-        broker = self.serve(lambda handler, body: (403, None))
-        worker, events, released = self.start(broker, 100)
-        self.assertTrue(released.wait(5))
-        self.assertEqual(events["done"], [False])
-        self.assertTrue(worker.failed)
+    def test_reports_the_result_then_releases(self):
+        for direct_limit, reply, result in (
+            (8, None, True),
+            (100, lambda handler, body: (403, None), False),
+        ):
+            with self.subTest(result=result):
+                broker = self.serve(reply)
+                broker.reply = reply or self.chunked_reply(broker)
+                worker, events, released = self.start(broker, direct_limit)
+                self.assertTrue(released.wait(5))
+                self.assertEqual(events["done"], [result])
 
     def test_cancel_aborts_a_request_waiting_for_its_reply(self):
         # The fake broker holds each reply far longer than the test allows.
@@ -382,7 +425,6 @@ class WorkerTests(UploadCase):
         worker.thread.join(1)
         self.assertFalse(worker.thread.is_alive())
         self.assertEqual(done, [])
-        self.assertFalse(worker.failed)
 
     def test_cancel_while_sending_stops_reading_the_archive(self):
         # Large enough to take several reads.
@@ -406,7 +448,6 @@ class WorkerTests(UploadCase):
         worker.start()
         self.assertTrue(released.wait(5))
         self.assertEqual(events["done"], [])
-        self.assertFalse(worker.failed)
 
     def test_cancel_during_retry_backoff_returns_promptly(self):
         answered = Event()
@@ -427,7 +468,6 @@ class WorkerTests(UploadCase):
             self.assertTrue(released.wait(2))
             self.assertLess(time.monotonic() - started, 2)
         self.assertEqual(events["done"], [])
-        self.assertFalse(worker.failed)
         self.assertEqual(broker.paths(), ["/v1/upload-session", "/v1/upload-chunk"])
 
 

@@ -18,7 +18,7 @@ from http.cookiejar import DefaultCookiePolicy
 from pathlib import Path
 from threading import Event, Lock, Thread
 from typing import Any, Callable, Dict, List, Optional, Sequence
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -34,6 +34,17 @@ RETRY_DELAYS: Sequence[float] = (2, 10, 30)
 MAX_CHUNK_BYTES = 8 * 1024 * 1024
 
 logger = logging.getLogger(__name__)
+
+
+class _HideUploadLinks(logging.Filter):
+    """urllib3 logs each request path at debug level. A Dropbox upload link
+    is private, so those records are dropped."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return urlsplit(DROPBOX_UPLOAD_PREFIX).path not in record.getMessage()
+
+
+logging.getLogger("urllib3.connectionpool").addFilter(_HideUploadLinks())
 
 
 class CampaignStatusError(ValueError):
@@ -72,9 +83,12 @@ class _Connections:
         with self._lock:
             sockets = list(self._sockets)
         for sock in sockets:
+            # TLS through an HTTPS proxy gives urllib3's SSLTransport, which
+            # wraps the proxy's socket and has no shutdown() of its own.
+            sock = getattr(sock, "socket", sock)
             try:
                 sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
+            except (OSError, AttributeError):
                 # Already closed, or detached by the TLS wrapper.
                 pass
 
@@ -282,12 +296,10 @@ def send_archive(
     broker_headers: Dict[str, str],
     direct_limit: int,
     progress: Callable[[int], None],
-    cancelled: Optional[Event] = None,
-    connections: Optional[_Connections] = None,
+    connections: _Connections,
 ) -> bool:
     """Upload `path`. True only once Dropbox returns a content hash."""
-    cancelled = cancelled or Event()
-    connections = connections or _Connections(cancelled)
+    cancelled = connections.cancelled
     size = path.stat().st_size
     with requests.Session() as session:
         adapter = _TrackingAdapter(connections)
@@ -366,7 +378,6 @@ class CampaignUpload:
         self.on_progress = on_progress
         self.on_done = on_done
         self.on_released = on_released
-        self.failed = False
         self.cancelled = Event()
         self.connections = _Connections(self.cancelled)
         self.released = Event()
@@ -389,7 +400,6 @@ class CampaignUpload:
                     self.broker_headers,
                     self.direct_limit,
                     self.on_progress,
-                    self.cancelled,
                     self.connections,
                 )
             except UploadCancelled:
@@ -403,7 +413,6 @@ class CampaignUpload:
                 success = False
             if self.cancelled.is_set():
                 return
-            self.failed = not success
             self.on_done(success)
         finally:
             self.released.set()

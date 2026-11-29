@@ -195,13 +195,13 @@ The add-on provides two reset options:
 
 ## Donate your collection for research
 
-The add-on adds a **Support** menu for the [Anki-RWKV data campaign](https://jschoreels.github.io/anki-rwkv/donations.html), which collects review histories to train and release open-source scheduling models. The dataset will be published under the [MIT License](https://opensource.org/license/mit). After you open a profile, the add-on may invite you to upload a copy of your collection. Nothing is uploaded unless you choose **Upload my collection**.
+The add-on adds a **Tools → FSRS Helper → Anki-RWKV data campaign** menu for the [Anki-RWKV data campaign](https://jschoreels.github.io/anki-rwkv/donations.html), which collects review histories to train and release open-source scheduling models. The dataset will be published under the [MIT License](https://opensource.org/license/mit). After you open a profile, the add-on may invite you to upload a copy of your collection. Nothing is uploaded unless you choose **Upload my collection**.
 
-- **What is shared.** Open **Support → Sharing preferences** to choose the home decks and note types to include. A card and its review history are included only when both its deck and note type are checked; cards in filtered decks count under their home deck. For each note type you also choose which field values and card template layouts to include. Tags, deck and preset names, deck descriptions, card custom data and media files are always left out. **Reviews included** shows how many graded reviews match your selection.
+- **What is shared.** Open **Sharing preferences** in that menu to choose the home decks and note types to include. A card and its review history are included only when both its deck and note type are checked; cards in filtered decks count under their home deck. For each note type you also choose which field values and card template layouts to include. Tags, deck and preset names, deck descriptions, card custom data and media files are always left out. **Reviews included** shows how many graded reviews match your selection.
 - **How it is sent.** The add-on builds a new, media-free collection file with only the selected content and uploads it to the campaign's Dropbox file request. Collections over 150 MB are sent in chunks through the campaign's Cloudflare service to Dropbox. A random ID is stored in your collection and synced, so donations from your devices can be grouped.
-- **Monthly uploads.** You can opt in to a fresh upload every month. Turn it off with **Support → Turn off monthly collection uploads**. **Don't remind me** in the invitation stops the reminders.
+- **Monthly uploads.** You can opt in to a fresh upload every month. Turn it off with **Turn off monthly collection uploads** in that menu. **Don't remind me** in the invitation stops the reminders.
 
-If you use the Anki-RWKV build of Anki, which has the same campaign built in, the add-on leaves the campaign to Anki and adds nothing. For details and the campaign's progress, see **Support → Campaign details and progress**.
+If you use the Anki-RWKV build of Anki, which has the same campaign built in, the add-on leaves the campaign to Anki and adds nothing. For details and the campaign's progress, see **Campaign details and progress** in that menu.
 
 # Mechanism
 

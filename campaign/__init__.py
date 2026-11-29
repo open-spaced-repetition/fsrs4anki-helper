@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import importlib.util
 import logging
-from concurrent.futures import Future
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -30,8 +29,7 @@ FORK_MODULE = "aqt.donation_campaign"
 def setup(owner: str, helper_menu: QMenu, after: QAction) -> None:
     """Run the campaign unless Anki or another add-on already does.
 
-    Only then are the Support menu and a submenu of `helper_menu`, placed
-    after the `after` action, added."""
+    Only then is the campaign submenu added to `helper_menu`, after `after`."""
     from aqt import gui_hooks, mw
 
     current = getattr(mw, OWNER_ATTRIBUTE, None)
@@ -46,30 +44,8 @@ def setup(owner: str, helper_menu: QMenu, after: QAction) -> None:
 
     from . import dialogs, transfer
 
-    dialogs.setup_support_menu(mw)
-    dialogs.setup_helper_menu(mw, helper_menu, after)
+    dialogs.setup_menu(mw, helper_menu, after)
+    gui_hooks.profile_did_open.append(lambda: dialogs.on_profile_open(mw))
+    gui_hooks.sync_did_finish.append(dialogs.on_sync_finished)
+    gui_hooks.profile_will_close.append(dialogs.on_profile_close)
     gui_hooks.profile_will_close.append(transfer.cancel_active)
-    gui_hooks.profile_did_open.append(lambda: _on_profile_open(mw))
-
-
-def _on_profile_open(mw) -> None:
-    from aqt import gui_hooks
-
-    from .dialogs import check_campaign
-
-    # Same guards as the fork's loadProfile. Add-ons do not run in safe mode.
-    if getattr(mw, "safeMode", False) or getattr(mw, "restoring_backup", False):
-        return
-    # The invitation waits for the startup sync, as in the fork.
-    profile_ready: Future = Future()
-    check_campaign(mw, profile_ready=profile_ready)
-    if not mw.can_auto_sync():
-        profile_ready.set_result(None)
-        return
-
-    def synced() -> None:
-        gui_hooks.sync_did_finish.remove(synced)
-        if not profile_ready.done():
-            profile_ready.set_result(None)
-
-    gui_hooks.sync_did_finish.append(synced)
