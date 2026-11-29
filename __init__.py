@@ -243,7 +243,7 @@ def export_dataset(did=None):
     QDesktopServices.openUrl(QUrl.fromLocalFile(str(user_files.absolute())))
 
 
-menu_export_dataset = build_action(export_dataset, t("export-dataset"))
+menu_export_dataset = build_action(export_dataset, t("export-revlog"))
 
 
 def pass_fail(did=None):

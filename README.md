@@ -190,7 +190,7 @@ The add-on provides two reset options:
 - **Show true retention:** When enabled, this option adds a "True Retention" section to the statistics page. True retention is the pass rate calculated only on cards with intervals greater than or equal to one day, providing a better indicator of learning quality than the Again rate.
 - **Reschedule set due date:** When enabled, this option allows rescheduling to overwrite cards that have manually set due dates. By default, cards with manually set due dates are skipped during rescheduling.
 - **Visualize schedule:** Opens a web-based visualization tool that shows your FSRS schedule based on your current parameters and desired retention.
-- **Export dataset:** Exports your review history dataset for research purposes. The exported file is saved in the add-on's `user_files` folder.
+- **Export revlog to disk:** Exports your review history (revlog) to a file in the add-on's `user_files` folder. To donate your collection to research, use the campaign below.
 - **Browser custom columns:** The add-on adds a "Target R" (Target Retrievability) column to the card browser, showing the predicted retrievability for each card.
 
 ## Donate your collection for research
