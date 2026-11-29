@@ -34,7 +34,6 @@ def sharing_key(id: Optional[int], name: str) -> str:
 
 
 def item_key(item: Dict[str, Any]) -> str:
-    """The key of a field or template of a note type dict."""
     return sharing_key(item.get("id"), item["name"])
 
 

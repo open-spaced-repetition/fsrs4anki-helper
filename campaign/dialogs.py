@@ -138,7 +138,6 @@ def on_profile_close() -> None:
 
 
 def setup_menu(mw: AnkiQt, helper_menu: QMenu, after: QAction) -> None:
-    """Add the campaign submenu to the add-on's menu, after `after`."""
     menu = QMenu(t("campaign-helper-submenu"), helper_menu)
     actions = helper_menu.actions()
     following = actions.index(after) + 1

@@ -50,7 +50,6 @@ PRESET_SEARCH_FIELDS = [
 # Rust's field_checksum(""): the first 4 bytes of sha1("") as a big-endian u32.
 EMPTY_FIELD_CHECKSUM = int.from_bytes(sha1(b"").digest()[:4], "big")
 
-# The cards of the selected home decks and note types.
 _SELECTED_CARDS = """from cards c join notes n on n.id = c.nid
     where (case when c.odid != 0 then c.odid else c.did end)
         in (select value from json_each(?))
@@ -125,7 +124,6 @@ def anonymize_decks(decks: List[List[Any]]) -> None:
 
 
 def _card_data(data: str) -> str:
-    """Keep only the card data stock Anki writes, which drops custom data."""
     try:
         parsed = json.loads(data)
     except ValueError:
@@ -236,7 +234,6 @@ class _CampaignCopy:
             )
 
     def gather_decks(self) -> List[List[Any]]:
-        """Current and original decks of the selected cards, and their parents."""
         deck_ids = self.source.list(
             f"select c.did {_SELECTED_CARDS}"
             f" union select c.odid {_SELECTED_CARDS} and c.odid != 0",
@@ -378,7 +375,6 @@ def export_campaign(
     deck_ids: List[int],
     collection_id: str,
 ) -> None:
-    """Write the selected part of `col` to a media-free .colpkg at `path`."""
     source = col.db
     creation_offset: Optional[int] = col.get_config("creationOffset", None)
     creation_stamp = source.scalar("select crt from col")

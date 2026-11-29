@@ -26,6 +26,31 @@ from campaign import upload
 ARCHIVE = b"synthetic archive"
 
 
+def origin(handler):
+    return f"http://127.0.0.1:{handler.server.server_port}"
+
+
+def upload_reply(chunk_size=8, receipt="ab" * 32):
+    """Broker and Dropbox replies for a successful direct or chunked upload."""
+    received = bytearray()
+
+    def reply(handler, body):
+        if handler.path == "/v1/upload-link":
+            return 200, {"link": origin(handler) + "/collection"}
+        received.extend(body)
+        if handler.path != "/collection" and len(received) < len(ARCHIVE):
+            cursor = len(received)
+            return 200, {
+                "session": f"cursor-{cursor}",
+                "offset": cursor,
+                "chunk_size": chunk_size,
+            }
+        return 200, {"content-hash": receipt}
+
+    reply.received = received
+    return reply
+
+
 class Broker:
     """A fake broker and Dropbox. `reply(handler, body)` returns (status, json)."""
 
@@ -106,38 +131,10 @@ class UploadCase(unittest.TestCase):
             upload._Connections(Event()),
         )
 
-    def chunked_reply(self, broker, chunk_size=8, receipt="ab" * 32):
-        def reply(handler, body):
-            if handler.path == "/v1/upload-session":
-                return 200, {
-                    "session": "cursor-0",
-                    "offset": 0,
-                    "chunk_size": chunk_size,
-                }
-            sent = sum(
-                len(data)
-                for path, _, data in broker.requests
-                if path == "/v1/upload-chunk"
-            )
-            if sent < len(ARCHIVE):
-                return 200, {
-                    "session": f"cursor-{sent}",
-                    "offset": sent,
-                    "chunk_size": chunk_size,
-                }
-            return 200, {"content-hash": receipt}
-
-        return reply
-
 
 class ProtocolTests(UploadCase):
     def test_direct_upload(self):
-        def reply(handler, body):
-            if handler.path == "/v1/upload-link":
-                return 200, {"link": broker.origin + "/collection"}
-            return 200, {"content-hash": "ab" * 32}
-
-        broker = self.serve(reply)
+        broker = self.serve(upload_reply())
         progress = []
         self.assertTrue(self.send(broker, 100, progress.append))
         self.assertEqual(broker.paths(), ["/v1/upload-link", "/collection"])
@@ -152,8 +149,7 @@ class ProtocolTests(UploadCase):
         self.assertEqual(progress, [100])
 
     def test_chunked_upload(self):
-        broker = self.serve(None)
-        broker.reply = self.chunked_reply(broker)
+        broker = self.serve(upload_reply())
         progress = []
         self.assertTrue(self.send(broker, 8, progress.append))
         self.assertEqual(
@@ -180,28 +176,17 @@ class ProtocolTests(UploadCase):
                     self.retry_case(chunked, failure)
 
     def retry_case(self, chunked, failure):
-        received = bytearray()
+        succeed = upload_reply(chunk_size=4)
 
         def reply(handler, body):
-            if handler.path == "/v1/upload-link":
-                return 200, {"link": broker.origin + "/collection"}
-            if handler.path == "/v1/upload-session":
-                return 200, {"session": "cursor-0", "offset": 0, "chunk_size": 4}
             if len(broker.requests) == 2:
                 # The first transfer of archive data fails.
                 return (502, None) if failure == "502" else None
-            received.extend(body)
-            if chunked and len(received) < len(ARCHIVE):
-                return 200, {
-                    "session": f"cursor-{len(received)}",
-                    "offset": len(received),
-                    "chunk_size": 4,
-                }
-            return 200, {"content-hash": "ab"}
+            return succeed(handler, body)
 
         broker = self.serve(reply)
         self.assertTrue(self.send(broker, 4 if chunked else 100))
-        self.assertEqual(bytes(received), ARCHIVE)
+        self.assertEqual(bytes(succeed.received), ARCHIVE)
         calls = [
             (path, headers.get("Authorization"), body)
             for path, headers, body in broker.requests
@@ -271,8 +256,7 @@ class ProtocolTests(UploadCase):
     def test_bad_receipt_is_a_failure(self):
         for receipt in (None, "", "AB", "not hex", 12):
             with self.subTest(receipt=receipt):
-                broker = self.serve(None)
-                broker.reply = self.chunked_reply(broker, receipt=receipt)
+                broker = self.serve(upload_reply(receipt=receipt))
                 self.assertFalse(self.send(broker, 8))
 
     def test_invalid_session_is_a_failure(self):
@@ -292,7 +276,7 @@ class ProtocolTests(UploadCase):
     def test_upload_links_stay_out_of_the_logs(self):
         def reply(handler, body):
             if handler.path == "/v1/upload-link":
-                return 200, {"link": broker.origin + "/apitul/1/one-time-token"}
+                return 200, {"link": origin(handler) + "/apitul/1/one-time-token"}
             return 200, {"content-hash": "ab"}
 
         broker = self.serve(reply)
@@ -333,33 +317,30 @@ class ProtocolTests(UploadCase):
 
 
 class WorkerTests(UploadCase):
-    def start(self, broker, direct_limit, begin=True, **callbacks):
-        events = {"done": [], "progress": []}
-        released = Event()
+    def start(self, broker, direct_limit, begin=True, on_progress=lambda _: None):
+        done, released = [], Event()
         worker = upload.CampaignUpload(
             self.archive,
             broker.origin + "/v1/upload-link",
             {"X-Collection-ID": "donor"},
             direct_limit,
-            on_progress=callbacks.get("on_progress", events["progress"].append),
-            on_done=events["done"].append,
+            on_progress=on_progress,
+            on_done=done.append,
             on_released=released.set,
         )
         if begin:
             worker.start()
-        return worker, events, released
+        return worker, done, released
 
     def test_reports_the_result_then_releases(self):
         for direct_limit, reply, result in (
-            (8, None, True),
+            (8, upload_reply(), True),
             (100, lambda handler, body: (403, None), False),
         ):
             with self.subTest(result=result):
-                broker = self.serve(reply)
-                broker.reply = reply or self.chunked_reply(broker)
-                worker, events, released = self.start(broker, direct_limit)
+                worker, done, released = self.start(self.serve(reply), direct_limit)
                 self.assertTrue(released.wait(5))
-                self.assertEqual(events["done"], [result])
+                self.assertEqual(done, [result])
 
     def test_cancel_aborts_a_request_waiting_for_its_reply(self):
         # The fake broker holds each reply far longer than the test allows.
@@ -371,16 +352,14 @@ class WorkerTests(UploadCase):
         }
         for waiting_for, (direct_limit, paths) in cases.items():
             with self.subTest(waiting_for=waiting_for):
-                broker = self.serve(None)
-                broker.reply = self.holding_reply(broker, paths[-1])
+                broker = self.serve(self.holding_reply(paths[-1]))
                 self.assert_cancel_is_prompt(broker, direct_limit)
                 # Nothing else is sent once cancelled.
                 self.assertEqual(broker.paths(), paths)
 
     def test_cancel_aborts_a_request_through_a_proxy(self):
-        broker = self.serve(None)
         # The fake broker also acts as the HTTP proxy for an unresolvable host.
-        broker.reply = self.holding_reply(broker, "http://campaign.test/v1/upload-link")
+        broker = self.serve(self.holding_reply("http://campaign.test/v1/upload-link"))
         proxy = {"http_proxy": broker.origin, "HTTP_PROXY": broker.origin}
         with patch.dict(os.environ, {**proxy, "no_proxy": "", "NO_PROXY": ""}):
             self.assert_cancel_is_prompt(
@@ -388,7 +367,7 @@ class WorkerTests(UploadCase):
             )
         self.assertEqual(broker.paths(), ["http://campaign.test/v1/upload-link"])
 
-    def holding_reply(self, broker, held_path):
+    def holding_reply(self, held_path):
         self.waiting, release = Event(), Event()
         self.addCleanup(release.set)
 
@@ -399,7 +378,7 @@ class WorkerTests(UploadCase):
                 return None
             if handler.path == "/v1/upload-session":
                 return 200, {"session": "token", "offset": 0, "chunk_size": 4}
-            return 200, {"link": broker.origin + "/collection"}
+            return 200, {"link": origin(handler) + "/collection"}
 
         return reply
 
@@ -429,25 +408,18 @@ class WorkerTests(UploadCase):
     def test_cancel_while_sending_stops_reading_the_archive(self):
         # Large enough to take several reads.
         self.archive.write_bytes(b"x" * (4 * 1024 * 1024))
-        broker = self.serve(
-            lambda handler, body: (
-                (200, {"link": broker.origin + "/collection"})
-                if handler.path == "/v1/upload-link"
-                else (200, {"content-hash": "ab"})
-            )
-        )
         holder = {}
 
         def on_progress(percent):
             holder["worker"].cancel()
 
-        worker, events, released = self.start(
-            broker, 10**9, begin=False, on_progress=on_progress
+        worker, done, released = self.start(
+            self.serve(upload_reply()), 10**9, begin=False, on_progress=on_progress
         )
         holder["worker"] = worker
         worker.start()
         self.assertTrue(released.wait(5))
-        self.assertEqual(events["done"], [])
+        self.assertEqual(done, [])
 
     def test_cancel_during_retry_backoff_returns_promptly(self):
         answered = Event()
@@ -460,14 +432,14 @@ class WorkerTests(UploadCase):
 
         broker = self.serve(reply)
         with patch.object(upload, "RETRY_DELAYS", (30, 30, 30)):
-            worker, events, released = self.start(broker, 4)
+            worker, done, released = self.start(broker, 4)
             self.assertTrue(answered.wait(5))
             time.sleep(0.2)
             started = time.monotonic()
             worker.cancel()
             self.assertTrue(released.wait(2))
             self.assertLess(time.monotonic() - started, 2)
-        self.assertEqual(events["done"], [])
+        self.assertEqual(done, [])
         self.assertEqual(broker.paths(), ["/v1/upload-session", "/v1/upload-chunk"])
 
 

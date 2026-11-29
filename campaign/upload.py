@@ -387,7 +387,6 @@ class CampaignUpload:
         self.thread.start()
 
     def cancel(self) -> None:
-        """Stop at once: a request waiting on the network fails immediately."""
         self.cancelled.set()
         self.connections.abort()
 

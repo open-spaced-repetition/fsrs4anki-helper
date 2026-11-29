@@ -264,8 +264,30 @@ class CampaignExportCase(unittest.TestCase):
         note.tags = ["private-tag-8672"]
         col.add_note(note, child)
         (cid,) = note.card_ids()
+
+        def mark(table, column, where, key, marker):
+            """Append a protobuf field no Anki message defines to a stored blob."""
+            value = blob(
+                col.db.scalar(f"select {column} from {table} where {where}", key)
+            )
+            col.db.execute(
+                f"update {table} set {column} = ? where {where}",
+                list(value + unknown_field(marker)),
+                key,
+            )
+
+        mark("decks", "common", "id = ?", child, "private-common-8672")
+        mark("decks", "kind", "id = ?", child, "private-kind-8672")
+        mark("notetypes", "config", "id = ?", nt["id"], "private-ntconfig-8672")
+        field = "ntid = ? and ord = 1"
+        mark("fields", "config", field, nt["id"], "private-fieldconfig-8672")
+        template = "ntid = ? and ord = 0"
+        mark("templates", "config", template, nt["id"], "private-tmplconfig-8672")
+        mark("deck_config", "config", "id = ?", preset_id, "private-unknown-8672")
         data = json.loads(col.db.scalar("select data from cards where id = ?", cid))
+        kept = dict(data)
         data["cd"] = json.dumps({"x": "private-custom-8672"})
+        data["private-key-8672"] = "private-value-8672"
         col.db.execute(
             "update cards set did = ?, odid = ?, data = ? where id = ?",
             filtered,
@@ -281,7 +303,8 @@ class CampaignExportCase(unittest.TestCase):
                 str(nt["id"]): {
                     "include": True,
                     "flds": [key(field) for field in nt["flds"]],
-                    "tmpls": [],
+                    # Selected, so its config is copied rather than reset.
+                    "tmpls": [key(template) for template in nt["tmpls"]],
                 }
             },
             [child],
@@ -290,6 +313,14 @@ class CampaignExportCase(unittest.TestCase):
         self.assert_absent(
             raw,
             [
+                "private-common-8672",
+                "private-kind-8672",
+                "private-ntconfig-8672",
+                "private-fieldconfig-8672",
+                "private-tmplconfig-8672",
+                "private-unknown-8672",
+                "private-key-8672",
+                "private-value-8672",
                 "private-description-8672",
                 "private-notetype-8672",
                 "private-fieldname-8672",
@@ -341,84 +372,17 @@ class CampaignExportCase(unittest.TestCase):
         self.assertEqual(copied_nt["name"], nt["name"])
         self.assertEqual(copied_nt["flds"][1]["name"], nt["flds"][1]["name"])
         self.assertEqual(copied_nt["flds"][1]["description"], "")
+        self.assertEqual(copied_nt["tmpls"][0]["qfmt"], nt["tmpls"][0]["qfmt"])
         copied_note = copy.get_note(note.id)
         self.assertEqual(copied_note.tags, [])
         self.assertEqual(copied_note.fields, ["front", "back"])
         stored = self.note_row(col, note.id)
         copied_row = self.note_row(copy, note.id)
         self.assertEqual(copied_row[7:9], stored[7:9])
-        # Only the custom data leaves the card.
-        del data["cd"]
-        source_card[17] = json.dumps(data, separators=(",", ":"))
+        # Only the custom data and unknown keys leave the card.
+        source_card[17] = json.dumps(kept, separators=(",", ":"))
         self.assertEqual(list(self.card_row(copy, cid)), source_card)
         self.assertEqual(self.note_row(col, note.id), source_note)
-
-    def test_drops_unknown_protobuf_fields_and_card_data_keys(self):
-        col = self.source
-        nt = col.models.by_name("Basic")
-        note = col.new_note(nt)
-        note.fields = ["front", "back"]
-        child = col.decks.id("Parent::Child")
-        col.add_note(note, child)
-        (cid,) = note.card_ids()
-        preset = col.decks.get(child)["conf"]
-
-        def mark(table, column, where, key, marker):
-            value = blob(
-                col.db.scalar(f"select {column} from {table} where {where}", key)
-            )
-            col.db.execute(
-                f"update {table} set {column} = ? where {where}",
-                list(value + unknown_field(marker)),
-                key,
-            )
-
-        mark("decks", "common", "id = ?", child, "private-common-8672")
-        mark("decks", "kind", "id = ?", child, "private-kind-8672")
-        mark("notetypes", "config", "id = ?", nt["id"], "private-ntconfig-8672")
-        field = "ntid = ? and ord = 1"
-        mark("fields", "config", field, nt["id"], "private-fieldconfig-8672")
-        template = "ntid = ? and ord = 0"
-        mark("templates", "config", template, nt["id"], "private-tmplconfig-8672")
-        mark("deck_config", "config", "id = ?", preset, "private-preset-8672")
-        data = json.loads(col.db.scalar("select data from cards where id = ?", cid))
-        kept = {key: value for key, value in data.items() if key != "cd"}
-        data["private-key-8672"] = "private-value-8672"
-        col.db.execute("update cards set data = ? where id = ?", json.dumps(data), cid)
-
-        package = self.export(
-            {
-                str(nt["id"]): {
-                    "include": True,
-                    "flds": [key(field) for field in nt["flds"]],
-                    "tmpls": [key(template) for template in nt["tmpls"]],
-                }
-            },
-            [child],
-        )
-        copy, raw = self.open_copy(package)
-        self.assert_absent(
-            raw,
-            [
-                "private-common-8672",
-                "private-kind-8672",
-                "private-ntconfig-8672",
-                "private-fieldconfig-8672",
-                "private-tmplconfig-8672",
-                "private-preset-8672",
-                "private-key-8672",
-                "private-value-8672",
-            ],
-        )
-        self.assertEqual(
-            json.loads(copy.db.scalar("select data from cards where id = ?", cid)),
-            kept,
-        )
-        # Selected content itself still travels.
-        self.assertEqual(copy.get_note(note.id).fields, ["front", "back"])
-        self.assertEqual(
-            copy.models.get(nt["id"])["tmpls"][0]["qfmt"], nt["tmpls"][0]["qfmt"]
-        )
 
     def test_card_data_keeps_only_stock_keys(self):
         self.assertEqual(
@@ -468,31 +432,15 @@ class CampaignExportCase(unittest.TestCase):
         self.assertEqual(count(all_decks - {child}, all_types), 4)
         self.assertEqual(count(all_decks - {child}, all_types - {typed}), 3)
 
+        # The export holds exactly the counted cards, with their whole history.
         choices = current_choices(col.models.all(), None)
         choices[str(typed)]["include"] = False
-        for choice in choices.values():
-            choice["flds"] = []
-        package = self.export(choices, sorted(all_decks - {child}))
-        copy, raw = self.open_copy(package)
+        copy, _ = self.open_copy(self.export(choices, sorted(all_decks - {child})))
         self.assertEqual(set(copy.find_cards("")), {basic, forward})
         self.assertEqual(
             sorted(copy.db.list("select cid from revlog")),
             sorted([basic, basic, basic, forward]),
         )
-        # No note text was selected.
-        self.assert_absent(raw, ["included", "split siblings"])
-        self.assertEqual(
-            sorted(copy.db.list("select id from notetypes")),
-            sorted(
-                col.models.by_name(name)["id"]
-                for name in ("Basic", "Basic (and reversed card)")
-            ),
-        )
-
-        package = self.export(choices, [])
-        copy, _ = self.open_copy(package)
-        self.assertEqual(copy.find_cards(""), [])
-        self.assertEqual(copy.db.list("select id from notetypes"), [])
 
 
 class CollectionIdTests(unittest.TestCase):

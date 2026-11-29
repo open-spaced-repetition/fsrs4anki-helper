@@ -27,9 +27,6 @@ FORK_MODULE = "aqt.donation_campaign"
 
 
 def setup(owner: str, helper_menu: QMenu, after: QAction) -> None:
-    """Run the campaign unless Anki or another add-on already does.
-
-    Only then is the campaign submenu added to `helper_menu`, after `after`."""
     from aqt import gui_hooks, mw
 
     current = getattr(mw, OWNER_ATTRIBUTE, None)
