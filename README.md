@@ -190,8 +190,18 @@ The add-on provides two reset options:
 - **Show true retention:** When enabled, this option adds a "True Retention" section to the statistics page. True retention is the pass rate calculated only on cards with intervals greater than or equal to one day, providing a better indicator of learning quality than the Again rate.
 - **Reschedule set due date:** When enabled, this option allows rescheduling to overwrite cards that have manually set due dates. By default, cards with manually set due dates are skipped during rescheduling.
 - **Visualize schedule:** Opens a web-based visualization tool that shows your FSRS schedule based on your current parameters and desired retention.
-- **Export dataset:** Exports your review history dataset for research purposes. The exported file is saved in the add-on's `user_files` folder.
+- **Export revlog to disk:** Exports your review history (revlog) to a file in the add-on's `user_files` folder. To donate your collection to research, use the campaign below.
 - **Browser custom columns:** The add-on adds a "Target R" (Target Retrievability) column to the card browser, showing the predicted retrievability for each card.
+
+## Donate your collection for research
+
+The add-on adds a **Tools → FSRS Helper → Anki-RWKV data campaign** menu for the [Anki-RWKV data campaign](https://jschoreels.github.io/anki-rwkv/donations.html), which collects review histories to train and release open-source scheduling models. The trained models are published under the [MIT License](https://opensource.org/license/mit). Donated files stay private; only the campaign's aggregate totals are published. After you open a profile, the add-on may invite you to upload a copy of your collection. Nothing is uploaded unless you choose **Upload my collection**.
+
+- **What is shared.** Open **Sharing preferences** in that menu to choose the home decks and note types to include. A card and its review history are included only when both its deck and note type are checked; cards in filtered decks count under their home deck. For each note type you also choose which field values and card template layouts to include. Tags, deck and preset names, deck descriptions, card custom data and media files are always left out. **Reviews included** shows how many graded reviews match your selection.
+- **How it is sent.** The add-on builds a new, media-free collection file with only the selected content and uploads it to the campaign's Dropbox file request. Collections over 150 MB are sent in chunks through the campaign's Cloudflare service to Dropbox. A random ID is stored in your collection and synced, so donations from your devices can be grouped.
+- **Monthly uploads.** You can opt in to an automatic upload every month, which uses your saved sharing preferences without asking for confirmation. After a manual upload, the invitation comes back a month later instead, so you can review your sharing preferences first. **Switch from automatic uploads to monthly reminders** in that menu turns automatic uploads off; **Don't remind me** in the invitation stops the reminders.
+
+If you use the Anki-RWKV build of Anki, which has the same campaign built in, the add-on leaves the campaign to Anki and adds nothing. For details and the campaign's progress, see **Campaign details and progress** in that menu.
 
 # Mechanism
 
