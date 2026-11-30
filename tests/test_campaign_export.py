@@ -403,8 +403,9 @@ class CampaignExportCase(unittest.TestCase):
         self.assertEqual(
             export._card_data('{"pos":3,"s":1.5,"cd":"{}"}'), '{"pos":3,"s":1.5}'
         )
-        stored = '{"pos": 3, "lrt": 12}'
-        self.assertIs(export._card_data(stored), stored)
+        self.assertEqual(
+            export._card_data('{"pos": 3, "lrt": 12}'), '{"pos":3,"lrt":12}'
+        )
         for invalid in ("", "not json", "[1]", "3"):
             self.assertEqual(export._card_data(invalid), "{}")
         # Values of another type than Anki reads are dropped.
@@ -432,6 +433,65 @@ class CampaignExportCase(unittest.TestCase):
         self.assertEqual(
             copy.db.first("select flds, sfld, csum from notes"),
             ["\x1f", "", EMPTY_FIELD_CHECKSUM],
+        )
+
+    def test_replaces_user_supplied_guid(self):
+        col = self.source
+        nt = col.models.by_name("Basic")
+        note = col.new_note(nt)
+        note.fields = ["front", "back"]
+        # The CSV importer keeps a GUID column as given.
+        note.guid = "private-guid-8672@example.com"
+        col.add_note(note, 1)
+        self.assertEqual(col.get_note(note.id).guid, note.guid)
+        choices = {str(nt["id"]): {"include": True, "flds": [], "tmpls": []}}
+        copy, raw = self.open_copy(self.export(choices, [1]))
+        self.assert_absent(raw, ["private-guid-8672"])
+        self.assertEqual(copy.get_note(note.id).guid, str(note.id))
+
+    def test_recomputes_stale_sort_field_and_checksum_of_shared_fields(self):
+        col = self.source
+        nt = col.models.by_name("Basic")
+        note = col.new_note(nt)
+        note.fields = [
+            '<b>shared</b> front <img src="front-8672.jpg">',
+            "private-back-8672",
+        ]
+        col.add_note(note, 1)
+        # What Anki computes from the shared sort field, Front.
+        expected = col.db.first("select sfld, csum from notes where id = ?", note.id)
+        self.assertEqual(expected[0], "shared front  front-8672.jpg ")
+        # A stale cache holding the excluded Back text.
+        col.db.execute(
+            "update notes set sfld = 'private-back-8672', csum = 1 where id = ?",
+            note.id,
+        )
+        choices = {
+            str(nt["id"]): {"include": True, "flds": [key(nt["flds"][0])], "tmpls": []}
+        }
+        copy, raw = self.open_copy(self.export(choices, [1]))
+        self.assert_absent(raw, ["private-back-8672"])
+        self.assertEqual(
+            copy.db.first("select flds, sfld, csum from notes"),
+            [note.fields[0] + "\x1f", *expected],
+        )
+
+    def test_card_data_with_duplicate_keys_drops_earlier_values(self):
+        col = self.source
+        note = col.new_note(col.models.by_name("Basic"))
+        note.fields = ["front", "back"]
+        col.add_note(note, 1)
+        (cid,) = note.card_ids()
+        col.db.execute(
+            "update cards set data = ? where id = ?",
+            '{"s":"private-dupkey-8672","s":2}',
+            cid,
+        )
+        choices = current_choices(col.models.all(), None)
+        copy, raw = self.open_copy(self.export(choices, [1]))
+        self.assert_absent(raw, ["private-dupkey-8672"])
+        self.assertEqual(
+            copy.db.scalar("select data from cards where id = ?", cid), '{"s":2}'
         )
 
     def test_export_matches_deck_and_type_review_counts(self):

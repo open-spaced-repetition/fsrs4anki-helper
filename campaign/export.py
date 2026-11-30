@@ -19,10 +19,20 @@ import os
 import re
 from hashlib import sha1
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Dict,
+    List,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+)
 from uuid import uuid4
 
-from anki.collection import Collection
+from anki.collection import Collection, StripHtmlMode
 from anki.deck_config_pb2 import DeckConfig
 from anki.decks_pb2 import Deck
 from anki.notetypes_pb2 import Notetype
@@ -154,8 +164,8 @@ def _card_data(data: str) -> str:
         # bool is a subclass of int, so the exact type is checked.
         if type(value) in CARD_DATA_KEYS.get(key, ())
     }
-    if kept == parsed:
-        return data
+    # Re-encoded even when nothing is dropped: a duplicate key keeps its last
+    # value when parsed, but its earlier values stay in the stored text.
     return json.dumps(kept, separators=(",", ":"))
 
 
@@ -171,9 +181,11 @@ class _CampaignCopy:
         snapshot: DBProxy,
         choices: Sharing,
         deck_ids: Sequence[int],
+        strip_html_media: Callable[[str], str],
     ) -> None:
         self.source = source
         self.snapshot = snapshot
+        self.strip_html_media = strip_html_media
         self.choices = {
             int(mid): choice for mid, choice in choices.items() if choice["include"]
         }
@@ -375,16 +387,18 @@ class _CampaignCopy:
             for index in range(len(fields)):
                 if not (index < len(shared) and shared[index]):
                     fields[index] = ""
+            # A user-supplied GUID (CSV import) can hold any text. The note ID
+            # is already exported, unique and stable across donations.
+            note[1] = str(note[0])
             note[5] = ""
             note[6] = "\x1f".join(fields)
             # Rows are copied as stored, so Anki does not recompute the sort
-            # field and checksum. The stored ones are kept for shared fields,
-            # and replaced whenever their field is excluded: a stale cache
-            # can hold text the field no longer has.
-            if not (sort_idx < len(shared) and shared[sort_idx]):
-                note[7] = ""
-            if not (shared and shared[0]):
-                note[8] = EMPTY_FIELD_CHECKSUM
+            # field and checksum, and a stale cache can hold other fields'
+            # text. Both are recomputed from the kept fields as Anki does.
+            sort_field = fields[sort_idx] if sort_idx < len(fields) else ""
+            note[7] = self.strip_html_media(sort_field) if sort_field else ""
+            first = self.strip_html_media(fields[0]) if fields[0] else ""
+            note[8] = int(sha1(first.encode()).hexdigest()[:8], 16)
             # Anki writes note flags and data as 0 and "" (unused columns).
             note[9], note[10] = 0, ""
             notes.append(note)
@@ -417,7 +431,16 @@ def export_campaign(
         snapshot = Collection(os.path.join(directory, "collection.anki2"))
         try:
             _prepare_snapshot(snapshot)
-            copy = _CampaignCopy(source, snapshot.db, choices, deck_ids)
+
+            # anki.utils.strip_html_media needs the GUI's translations.
+            def strip_html_media(text: str) -> str:
+                return snapshot._backend.strip_html(
+                    text=text, mode=StripHtmlMode.PRESERVE_MEDIA_FILENAMES
+                )
+
+            copy = _CampaignCopy(
+                source, snapshot.db, choices, deck_ids, strip_html_media
+            )
             snapshot.db.transact(copy.run)
             snapshot.db.execute("update col set crt = ?", creation_stamp)
             if creation_offset is None:
