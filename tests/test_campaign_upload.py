@@ -197,7 +197,9 @@ class ProtocolTests(UploadCase):
                             self.assertEqual(
                                 headers["X-Campaign-Public-Sharing"], value
                             )
-                            self.assertEqual(headers["X-Campaign-Consent-Text"], CONSENT)
+                            self.assertEqual(
+                                headers["X-Campaign-Consent-Text"], CONSENT
+                            )
                         else:
                             # Dropbox and the chunk requests never get the choice.
                             self.assertNotIn("X-Campaign-Public-Sharing", headers)

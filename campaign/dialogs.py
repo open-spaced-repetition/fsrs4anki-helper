@@ -406,16 +406,12 @@ def _invite(mw: AnkiQt, campaign: Campaign) -> None:
         id_label = QLabel(t("campaign-id", id=campaign_id))
         id_label.setObjectName("campaignIdLabel")
         id_label.setTextFormat(Qt.TextFormat.PlainText)
-        id_label.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-        )
+        id_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         id_line.addWidget(id_label)
         id_copy = QPushButton(t("campaign-id-copy"))
         id_copy.setObjectName("campaignIdCopy")
         id_copy.setAutoDefault(False)
-        qconnect(
-            id_copy.clicked, lambda: QApplication.clipboard().setText(campaign_id)
-        )
+        qconnect(id_copy.clicked, lambda: QApplication.clipboard().setText(campaign_id))
         id_line.addWidget(id_copy)
         id_line.addStretch()
         id_layout.addLayout(id_line)
