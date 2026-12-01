@@ -127,7 +127,7 @@ class UploadCase(unittest.TestCase):
         return upload.send_archive(
             self.archive,
             broker.origin + "/v1/upload-link",
-            {"X-Collection-ID": "donor"},
+            upload.broker_headers("donor", "26.12.1"),
             direct_limit,
             progress or (lambda _: None),
             upload._Connections(Event()),
@@ -142,12 +142,15 @@ class ProtocolTests(UploadCase):
         self.assertEqual(broker.paths(), ["/v1/upload-link", "/collection"])
         (_, link_headers, link_body), (_, headers, body) = broker.requests
         self.assertEqual(link_headers["X-Collection-ID"], "donor")
+        self.assertEqual(link_headers["X-Campaign-Client"], "fsrs-helper")
+        self.assertEqual(link_headers["X-Campaign-Client-Version"], "26.12.1")
         self.assertEqual(link_body, b"")
         self.assertEqual(body, ARCHIVE)
         self.assertEqual(headers["Content-Type"], "application/octet-stream")
         self.assertEqual(headers["Content-Length"], str(len(ARCHIVE)))
-        # Dropbox does not get the donor ID.
+        # Dropbox does not get the donor ID or the client labels.
         self.assertNotIn("X-Collection-ID", headers)
+        self.assertNotIn("X-Campaign-Client", headers)
         self.assertEqual(progress, [100])
 
     def test_chunked_upload(self):
