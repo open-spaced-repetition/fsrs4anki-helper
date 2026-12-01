@@ -30,6 +30,7 @@ from campaign.export import (
     COLLECTION_ID,
     EMPTY_FIELD_CHECKSUM,
     collection_id,
+    existing_collection_id,
     export_campaign,
 )
 from campaign.sharing import (
@@ -577,6 +578,17 @@ class CollectionIdTests(unittest.TestCase):
             value = collection_id(self.col)
             self.assertEqual(UUID(value).version, 4)
             self.assertEqual(self.col.get_config(COLLECTION_ID), value)
+
+    def test_existing_id_is_only_read(self):
+        self.assertIsNone(existing_collection_id(self.col))
+        self.assertIsNone(self.col.get_config(COLLECTION_ID, None))
+        for invalid in ("test-donor", 42, None):
+            self.col.set_config(COLLECTION_ID, invalid)
+            self.assertIsNone(existing_collection_id(self.col))
+            self.assertEqual(self.col.get_config(COLLECTION_ID), invalid)
+        valid = "f8098c7e-e2cd-461d-a57f-a9155a404e4d"
+        self.col.set_config(COLLECTION_ID, valid)
+        self.assertEqual(existing_collection_id(self.col), valid)
 
 
 class SharingChoiceTests(unittest.TestCase):

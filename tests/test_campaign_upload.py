@@ -24,6 +24,7 @@ except ImportError:
 from campaign import upload
 
 ARCHIVE = b"synthetic archive"
+CONSENT = "dx-consent-v1"
 
 
 def origin(handler):
@@ -127,7 +128,7 @@ class UploadCase(unittest.TestCase):
         return upload.send_archive(
             self.archive,
             broker.origin + "/v1/upload-link",
-            upload.broker_headers("donor", "26.12.1"),
+            upload.broker_headers("donor", "26.12.1", False, CONSENT),
             direct_limit,
             progress or (lambda _: None),
             upload._Connections(Event()),
@@ -173,6 +174,51 @@ class ProtocolTests(UploadCase):
         self.assertEqual(session_headers["X-Collection-ID"], "donor")
         self.assertEqual(session_headers["X-Upload-Size"], str(len(ARCHIVE)))
         self.assertEqual(progress, [47, 94, 100])
+
+    def test_public_sharing_header_is_sent_to_the_broker_only(self):
+        for public_sharing, value in ((True, "yes"), (False, "no")):
+            for direct_limit in (100, 8):
+                with self.subTest(public_sharing=public_sharing, limit=direct_limit):
+                    broker = self.serve(upload_reply())
+                    self.assertTrue(
+                        upload.send_archive(
+                            self.archive,
+                            broker.origin + "/v1/upload-link",
+                            upload.broker_headers(
+                                "donor", "26.12.1", public_sharing, CONSENT
+                            ),
+                            direct_limit,
+                            lambda _: None,
+                            upload._Connections(Event()),
+                        )
+                    )
+                    for path, headers, _ in broker.requests:
+                        if path in ("/v1/upload-link", "/v1/upload-session"):
+                            self.assertEqual(
+                                headers["X-Campaign-Public-Sharing"], value
+                            )
+                            self.assertEqual(headers["X-Campaign-Consent-Text"], CONSENT)
+                        else:
+                            # Dropbox and the chunk requests never get the choice.
+                            self.assertNotIn("X-Campaign-Public-Sharing", headers)
+                            self.assertNotIn("X-Campaign-Consent-Text", headers)
+
+    def test_public_sharing_is_always_named_yes_or_no(self):
+        self.assertEqual(
+            upload.broker_headers("donor", None, True, CONSENT),
+            {
+                "X-Collection-ID": "donor",
+                "X-Campaign-Client": "fsrs-helper",
+                "X-Campaign-Public-Sharing": "yes",
+                "X-Campaign-Consent-Text": "dx-consent-v1",
+            },
+        )
+        self.assertEqual(
+            upload.broker_headers("donor", "1", False, CONSENT)[
+                "X-Campaign-Public-Sharing"
+            ],
+            "no",
+        )
 
     def test_transient_failures_are_retried(self):
         for chunked in (True, False):

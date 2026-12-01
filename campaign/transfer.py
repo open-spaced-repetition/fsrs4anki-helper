@@ -28,7 +28,14 @@ from aqt.qt import (
 from aqt.utils import show_info, tooltip
 
 from ..i18n import t
-from .dialogs import AUTO_UPLOAD, RELAY_CONSENT, REMINDER, CampaignDialog
+from .dialogs import (
+    AUTO_UPLOAD,
+    CONSENT_TEXT_VERSION,
+    PUBLIC_SHARING,
+    RELAY_CONSENT,
+    REMINDER,
+    CampaignDialog,
+)
 from .export import collection_id, export_campaign
 from .sharing import (
     LAST_REVIEW,
@@ -252,7 +259,13 @@ class Transfer:
         self.upload = CampaignUpload(
             self.path,
             UPLOAD_BROKER,
-            broker_headers(self.collection_id, _addon_version(self.mw)),
+            broker_headers(
+                self.collection_id,
+                _addon_version(self.mw),
+                # Read now, so a scheduled upload uses the latest saved choice.
+                profile.get(PUBLIC_SHARING) is True,
+                CONSENT_TEXT_VERSION,
+            ),
             MAX_DIRECT_BYTES,
             on_progress=on_main(lambda percent: self._progress(dialog, percent)),
             on_done=on_main(self._finish),

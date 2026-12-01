@@ -18,6 +18,7 @@ from anki.utils import int_time
 from aqt import gui_hooks
 from aqt.qt import (
     QAction,
+    QApplication,
     QCheckBox,
     QDialog,
     QDialogButtonBox,
@@ -41,6 +42,7 @@ from aqt.utils import openLink, show_info, tooltip, tr
 from requests.exceptions import RequestException
 
 from ..i18n import t
+from .export import existing_collection_id
 from .sharing import (
     SHARED_DECKS,
     SHARING,
@@ -61,6 +63,11 @@ if TYPE_CHECKING:
 CAMPAIGN_PAGE = "https://jschoreels.github.io/anki-rwkv/donations.html"
 STATUS_URL = "https://jschoreels.github.io/anki-rwkv/data/donations.json"
 AUTO_UPLOAD = "donationCampaignAutomaticUpload"
+# Opt-in: unset means the donor has not allowed republishing.
+PUBLIC_SHARING = "donationCampaignPublicSharing"
+# Sent with every upload so the campaign knows which wording the donor saw.
+# Bump whenever the checkbox label or its help text changes.
+CONSENT_TEXT_VERSION = "dx-consent-v1"
 RELAY_CONSENT = "donationCampaignLargeUploadConsent"
 REMINDER = "donationCampaignReminder"
 
@@ -381,10 +388,59 @@ def _invite(mw: AnkiQt, campaign: Campaign) -> None:
         automatic = checked
 
     qconnect(monthly.toggled, choose)
+    public = QCheckBox(t("campaign-public"))
+    public.setObjectName("campaignPublicSharing")
+    dialog.content.addWidget(public)
+    public_help = QLabel(t("campaign-public-help"))
+    public_help.setWordWrap(True)
+    public_help.setContentsMargins(22, 0, 0, 0)
+    dialog.content.addWidget(public_help)
+    # Only shows an ID the collection already has; opening this never creates one.
+    campaign_id = existing_collection_id(mw.col)
+    if campaign_id is not None:
+        id_row = QWidget()
+        id_row.setObjectName("campaignIdRow")
+        id_layout = QVBoxLayout(id_row)
+        id_layout.setContentsMargins(22, 0, 0, 0)
+        id_line = QHBoxLayout()
+        id_label = QLabel(t("campaign-id", id=campaign_id))
+        id_label.setObjectName("campaignIdLabel")
+        id_label.setTextFormat(Qt.TextFormat.PlainText)
+        id_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        id_line.addWidget(id_label)
+        id_copy = QPushButton(t("campaign-id-copy"))
+        id_copy.setObjectName("campaignIdCopy")
+        id_copy.setAutoDefault(False)
+        qconnect(
+            id_copy.clicked, lambda: QApplication.clipboard().setText(campaign_id)
+        )
+        id_line.addWidget(id_copy)
+        id_line.addStretch()
+        id_layout.addLayout(id_line)
+        id_help = QLabel(t("campaign-id-help"))
+        id_help.setObjectName("campaignIdHelp")
+        id_help.setWordWrap(True)
+        id_layout.addWidget(id_help)
+        dialog.content.addWidget(id_row)
+    public_sharing = mw.pm.profile.get(PUBLIC_SHARING) is True
+    public.setChecked(public_sharing)
+
+    def choose_public(checked: bool) -> None:
+        nonlocal public_sharing
+        public_sharing = checked
+
+    qconnect(public.toggled, choose_public)
     if dialog.ask():
         if not automatic:
             mw.pm.profile.pop(AUTO_UPLOAD, None)
             mw.pm.profile.pop(RELAY_CONSENT, None)
+        # Stored before the upload, which sends the saved choice.
+        if public_sharing:
+            mw.pm.profile[PUBLIC_SHARING] = True
+        else:
+            mw.pm.profile.pop(PUBLIC_SHARING, None)
         from . import transfer
 
         transfer.prepare(mw, automatic=automatic)

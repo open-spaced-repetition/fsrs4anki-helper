@@ -90,10 +90,18 @@ _REVLOG_SELECT = ", ".join(
 )
 
 
-def collection_id(col: Collection) -> str:
-    """The random donor ID, shared with the fork through the synced config."""
+def existing_collection_id(col: Collection) -> Optional[str]:
+    """The donor ID if the collection already has a valid one; never creates it."""
     value = col.get_config(COLLECTION_ID)
     if isinstance(value, str) and _UUID4.fullmatch(value):
+        return value
+    return None
+
+
+def collection_id(col: Collection) -> str:
+    """The random donor ID, shared with the fork through the synced config."""
+    value = existing_collection_id(col)
+    if value is not None:
         return value
     value = str(uuid4())
     col.set_config(COLLECTION_ID, value)
