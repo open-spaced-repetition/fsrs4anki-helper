@@ -269,7 +269,7 @@ class CampaignDialog(QDialog):
     def __init__(self, mw: AnkiQt, body: str, action: str) -> None:
         super().__init__(mw)
         self.mw = mw
-        self.setWindowTitle(t("campaign-title"))
+        self.setWindowTitle(f"{t('fsrs-helper')}: {t('campaign-title')}")
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.content = QVBoxLayout(self)
         self.instructions = QLabel(body)
@@ -449,7 +449,7 @@ class SharingDialog(QDialog):
         self.profile = mw.pm.profile
         self.models = sorted(mw.col.models.all(), key=lambda m: m["name"].casefold())
         included = included_notetypes(self.models, self.profile.get(SHARING))
-        self.setWindowTitle(t("campaign-preferences"))
+        self.setWindowTitle(f"{t('fsrs-helper')}: {t('campaign-preferences')}")
         self.resize(460, 600)
 
         layout = QVBoxLayout(self)

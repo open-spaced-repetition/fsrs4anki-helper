@@ -110,7 +110,7 @@ class TransferDialog(QDialog):
 
     def __init__(self, mw: AnkiQt) -> None:
         super().__init__(mw)
-        self.setWindowTitle(t("campaign-title"))
+        self.setWindowTitle(f"{t('fsrs-helper')}: {t('campaign-title')}")
         self.setMinimumWidth(420)
         layout = QVBoxLayout(self)
         self.label = QLabel(t("campaign-preparing"))
