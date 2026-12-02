@@ -41,8 +41,9 @@ from .sharing import (
     LAST_REVIEW,
     SHARED_DECKS,
     SHARING,
-    current_choices,
     current_deck_ids,
+    included_notetypes,
+    stored_sharing,
 )
 from .upload import CampaignUpload, broker_headers
 
@@ -144,7 +145,7 @@ class Transfer:
         self.automatic = automatic
         self.scheduled = scheduled
         self.directory = TemporaryDirectory(prefix="anki-donation-")
-        self.path = Path(self.directory.name) / "collection.colpkg"
+        self.path = Path(self.directory.name) / "campaign.revlog"
         self.exporting = False
         self.needs_consent = False
         self.upload: Optional[CampaignUpload] = None
@@ -157,7 +158,8 @@ class Transfer:
         # Defer another attempt if export fails or the app quits mid-transfer.
         if profile.get(REMINDER, 0) is not None:
             profile[REMINDER] = int_time() + 86_400
-        self.choices = current_choices(self.mw.col.models.all(), profile.get(SHARING))
+        models = self.mw.col.models.all()
+        self.notetype_ids = included_notetypes(models, profile.get(SHARING))
         self.deck_ids = sorted(
             current_deck_ids(
                 self.mw.col.decks.all_names_and_ids(include_filtered=False),
@@ -165,7 +167,7 @@ class Transfer:
             )
         )
         profile[SHARED_DECKS] = self.deck_ids
-        profile[SHARING] = self.choices
+        profile[SHARING] = stored_sharing(models, self.notetype_ids)
         self.mw.pm.save()
         self.collection_id = collection_id(self.mw.col)
         if not self.scheduled:
@@ -174,17 +176,25 @@ class Transfer:
             qconnect(self.dialog.rejected, self.cancel)
             self.dialog.open()
         self.exporting = True
-        path, choices, deck_ids = str(self.path), self.choices, self.deck_ids
+        path, notetype_ids, deck_ids = str(self.path), self.notetype_ids, self.deck_ids
         # No progress window: manual uploads show their own dialog, and
         # scheduled uploads stay in the background. The export still holds
         # the collection.
         QueryOp(
             parent=self.mw,
-            op=lambda col: export_campaign(
-                col, path, choices, deck_ids, self.collection_id
-            ),
+            op=lambda col: export_campaign(col, path, notetype_ids, deck_ids),
             success=lambda _: self._exported(),
         ).failure(self._export_failed).run_in_background()
+
+    def _same_selection(self) -> bool:
+        """Whether the saved selection is still the one exported. Call only
+        while this transfer's profile is open."""
+        models = self.mw.col.models.all()
+        # A note type deleted meanwhile does not change the selection.
+        exported = self.notetype_ids & {model["id"] for model in models}
+        return self.profile.get(SHARED_DECKS) == self.deck_ids and (
+            included_notetypes(models, self.profile.get(SHARING)) == exported
+        )
 
     def _remove_directory(self) -> None:
         # The archive is removed once neither the export nor the upload thread
@@ -231,8 +241,7 @@ class Transfer:
         if (
             _active is not self
             or self.mw.pm.profile is not profile
-            or profile.get(SHARED_DECKS) != self.deck_ids
-            or profile.get(SHARING) != self.choices
+            or not self._same_selection()
             or (self.scheduled and profile.get(AUTO_UPLOAD) is not True)
             or (
                 self.scheduled and profile.get(CONSENT_ACCEPTED) != CONSENT_TEXT_VERSION
@@ -296,10 +305,7 @@ class Transfer:
             if self.automatic or profile.get(REMINDER, 0) is not None:
                 profile[REMINDER] = _next_month()
             # A selection changed during the upload reset the checkpoint.
-            if (
-                profile.get(SHARED_DECKS) == self.deck_ids
-                and profile.get(SHARING) == self.choices
-            ):
+            if self._same_selection():
                 profile[LAST_REVIEW] = self.newest_review
             profile.pop(FAILED_UPLOADS, None)
             self.mw.pm.save()

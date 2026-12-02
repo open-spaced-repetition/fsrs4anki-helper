@@ -105,7 +105,7 @@ class UploadCase(unittest.TestCase):
         directory = tempfile.TemporaryDirectory(prefix="campaign-upload-")
         self.addCleanup(directory.cleanup)
         folder = Path(directory.name)
-        self.archive = folder / "collection.colpkg"
+        self.archive = folder / "campaign.revlog"
         self.archive.write_bytes(ARCHIVE)
         environment = patch.dict(os.environ, {"no_proxy": "*", "NO_PROXY": "*"})
         environment.start()
@@ -145,6 +145,7 @@ class ProtocolTests(UploadCase):
         self.assertEqual(link_headers["X-Collection-ID"], "donor")
         self.assertEqual(link_headers["X-Campaign-Client"], "fsrs-helper")
         self.assertEqual(link_headers["X-Campaign-Client-Version"], "26.12.1")
+        self.assertEqual(link_headers["X-Campaign-Format"], "revlog")
         self.assertEqual(link_body, b"")
         self.assertEqual(body, ARCHIVE)
         self.assertEqual(headers["Content-Type"], "application/octet-stream")
@@ -152,6 +153,7 @@ class ProtocolTests(UploadCase):
         # Dropbox does not get the donor ID or the client labels.
         self.assertNotIn("X-Collection-ID", headers)
         self.assertNotIn("X-Campaign-Client", headers)
+        self.assertNotIn("X-Campaign-Format", headers)
         self.assertEqual(progress, [100])
 
     def test_chunked_upload(self):
@@ -204,6 +206,7 @@ class ProtocolTests(UploadCase):
             {
                 "X-Collection-ID": "donor",
                 "X-Campaign-Client": "fsrs-helper",
+                "X-Campaign-Format": "revlog",
                 "X-Campaign-Public-Sharing": "yes",
                 "X-Campaign-Consent-Text": "dx-consent-v2",
             },
