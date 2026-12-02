@@ -99,7 +99,6 @@ def describe_sharing(
         [
             t("campaign-deck-count", selected=len(selected_decks), total=len(decks)),
             t("campaign-notetype-count", selected=len(included), total=len(models)),
-            t("campaign-history-only"),
         ]
     )
 

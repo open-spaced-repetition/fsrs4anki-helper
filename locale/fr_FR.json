@@ -191,7 +191,6 @@
     "campaign-sharing": "Ce que vous partagez",
     "campaign-summary": "Cet envoi contient l'historique de révision (réponses, intervalles, temps de réponse) des cartes qui correspondent à la fois à votre sélection de paquets et de types de note, avec les identifiants des cartes, notes, paquets et préréglages. Il n'inclut jamais le texte des notes, les modèles de carte, les noms, les étiquettes, l'état de planification des cartes ni les médias.",
     "campaign-notetype-count": "Types de note sélectionnés : %{selected} sur %{total}.",
-    "campaign-history-only": "Seuls l'historique de révision et des identifiants sont partagés : ni texte de note, ni modèles, ni noms, ni étiquettes, ni médias.",
     "campaign-sharing-empty": "Aucune carte ni aucun historique de révision n'est inclus.",
     "campaign-deck-count": "Paquets sélectionnés : %{selected} sur %{total}.",
     "campaign-counting-reviews": "Comptage des révisions…",

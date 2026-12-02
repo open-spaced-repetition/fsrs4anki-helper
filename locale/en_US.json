@@ -213,7 +213,6 @@
     "campaign-sharing": "What you’ll share",
     "campaign-summary": "This upload contains the review history (grades, intervals, answer times) of cards that match both your deck and note type selections, with card, note, deck and preset IDs. It never includes note text, card templates, names, tags, card scheduling state or media.",
     "campaign-notetype-count": "Note types selected: %{selected} of %{total}.",
-    "campaign-history-only": "Only review history and IDs are shared: no note text, templates, names, tags or media.",
     "campaign-sharing-empty": "No cards or review history are included.",
     "campaign-deck-count": "Decks selected: %{selected} of %{total}.",
     "campaign-counting-reviews": "Counting reviews…",

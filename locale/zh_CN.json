@@ -199,7 +199,6 @@
     "campaign-sharing": "您将分享的内容",
     "campaign-summary": "此次上传包含同时符合您所选牌组和笔记类型的卡片的复习记录（评分、间隔、答题用时），以及卡片、笔记、牌组和预设的 ID。上传内容绝不包含笔记文本、卡片模板、名称、标签、卡片的排程状态或媒体文件。",
     "campaign-notetype-count": "已选笔记类型：%{selected} / %{total}。",
-    "campaign-history-only": "仅分享复习记录和 ID：不含笔记文本、模板、名称、标签或媒体。",
     "campaign-sharing-empty": "不包含任何卡片或复习记录。",
     "campaign-deck-count": "已选牌组：%{selected} / %{total}。",
     "campaign-counting-reviews": "正在统计复习次数…",

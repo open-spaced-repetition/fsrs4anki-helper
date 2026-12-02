@@ -191,7 +191,6 @@
     "campaign-sharing": "Was Sie teilen",
     "campaign-summary": "Dieser Upload enthält den Wiederholungsverlauf (Bewertungen, Intervalle, Antwortzeiten) der Karten, die sowohl zu Ihrer Stapel- als auch zu Ihrer Notiztyp-Auswahl passen, mit den IDs von Karten, Notizen, Stapeln und Voreinstellungen. Er enthält niemals Notiztext, Kartenvorlagen, Namen, Schlagwörter, den Planungsstand der Karten oder Medien.",
     "campaign-notetype-count": "Ausgewählte Notiztypen: %{selected} von %{total}.",
-    "campaign-history-only": "Geteilt werden nur Wiederholungsverlauf und IDs: kein Notiztext, keine Vorlagen, Namen, Schlagwörter oder Medien.",
     "campaign-sharing-empty": "Es sind keine Karten und kein Wiederholungsverlauf enthalten.",
     "campaign-deck-count": "Ausgewählte Stapel: %{selected} von %{total}.",
     "campaign-counting-reviews": "Wiederholungen werden gezählt …",

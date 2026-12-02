@@ -398,7 +398,6 @@ class DescribeSharingTests(unittest.TestCase):
     def test_summaries(self):
         models = self.col.models.all()
         decks = self.t("campaign-deck-count", selected=1, total=1)
-        history = self.t("campaign-history-only")
         self.assertEqual(
             self.describe({}),
             " ".join(
@@ -409,7 +408,6 @@ class DescribeSharingTests(unittest.TestCase):
                         selected=len(models),
                         total=len(models),
                     ),
-                    history,
                 ]
             ),
         )
@@ -429,7 +427,6 @@ class DescribeSharingTests(unittest.TestCase):
                         selected=len(models) - 1,
                         total=len(models),
                     ),
-                    history,
                 ]
             ),
         )
