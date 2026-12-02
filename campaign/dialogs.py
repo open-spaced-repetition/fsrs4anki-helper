@@ -11,25 +11,38 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from html import escape
 from html.parser import HTMLParser
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Dict,
+    List,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+)
 
 from anki.httpclient import HttpClient
 from anki.utils import int_time
 from aqt import gui_hooks
 from aqt.qt import (
     QAction,
+    QApplication,
     QCheckBox,
     QDialog,
     QDialogButtonBox,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QLocale,
     QMenu,
     QPushButton,
+    QScrollArea,
+    QSize,
+    QStyle,
     Qt,
     QToolButton,
     QVBoxLayout,
@@ -41,17 +54,15 @@ from aqt.utils import openLink, show_info, tooltip, tr
 from requests.exceptions import RequestException
 
 from ..i18n import t
+from .export import existing_collection_id
 from .sharing import (
     SHARED_DECKS,
     SHARING,
-    current_choices,
     current_deck_ids,
     describe_sharing,
-    item_key,
+    included_notetypes,
     review_counts,
     save_sharing,
-    set_included,
-    unconfigured_notetypes,
 )
 from .upload import ignore_netrc
 
@@ -61,6 +72,20 @@ if TYPE_CHECKING:
 CAMPAIGN_PAGE = "https://jschoreels.github.io/anki-rwkv/donations.html"
 STATUS_URL = "https://jschoreels.github.io/anki-rwkv/data/donations.json"
 AUTO_UPLOAD = "donationCampaignAutomaticUpload"
+# Sent with every upload: names the wording of the publication checkbox
+# (`campaign-public` and `campaign-public-help`). The Anki-RWKV fork shows the
+# same wording and sends the same id, so keep the two in sync, and bump it
+# whenever either string changes.
+CONSENT_TEXT_VERSION = "dx-consent-v4"
+# The CONSENT_TEXT_VERSION of the invitation the donor last answered.
+CONSENT_ACCEPTED = "donationCampaignConsentText"
+# Shared with the Anki-RWKV fork: holds the CONSENT_TEXT_VERSION the donor
+# ticked to allow publication of their next uploads, and is absent when the
+# box is unticked. Each answer applies only to the uploads made under it;
+# unticking never withdraws earlier ones (withdrawal is a request to the
+# campaign). Only the current version counts as ticked, so a `True` stored by
+# earlier fork builds, or a tick of an older wording, means no publication.
+PUBLIC_SHARING = "donationCampaignPublicSharing"
 RELAY_CONSENT = "donationCampaignLargeUploadConsent"
 REMINDER = "donationCampaignReminder"
 
@@ -201,7 +226,15 @@ def check_campaign(
         def prompt() -> None:
             if _open_profile is not profile or profile.get(REMINDER, 0) != due:
                 return
-            scheduled = not manual and profile.get(AUTO_UPLOAD) is True
+            # An automatic upload waits until the donor has seen the current
+            # wording in the invitation, whatever they answered. This covers
+            # the 26.11.30 donors, who were told uploads stay private, and
+            # any later change of the publication wording.
+            scheduled = (
+                not manual
+                and profile.get(AUTO_UPLOAD) is True
+                and profile.get(CONSENT_ACCEPTED) == CONSENT_TEXT_VERSION
+            )
             if not mw.isEnabled() or not (manual or mw.state == "deckBrowser"):
                 # A background upload stays due until the deck browser is
                 # shown again; an invitation waits for the next startup.
@@ -243,6 +276,14 @@ def _when_deck_browser_shown(mw: AnkiQt, callback: Callable[[], None]) -> None:
     gui_hooks.state_did_change.append(on_state)
 
 
+class _ScrollArea(QScrollArea):
+    def sizeHint(self) -> QSize:
+        # QScrollArea caps its hint at a few dozen lines; the dialog's natural
+        # width comes from the content's own hint instead.
+        widget = self.widget()
+        return widget.sizeHint() if widget is not None else super().sizeHint()
+
+
 class CampaignDialog(QDialog):
     STOP_REMINDERS = 2
 
@@ -251,7 +292,27 @@ class CampaignDialog(QDialog):
         self.mw = mw
         self.setWindowTitle(f"{t('fsrs-helper')}: {t('campaign-title')}")
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.content = QVBoxLayout(self)
+        # The content scrolls on short screens; the buttons stay below it.
+        outer = QVBoxLayout(self)
+        margins = outer.contentsMargins()
+        spacing = outer.spacing()
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.scroll = _ScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.viewport().setAutoFillBackground(False)
+        # Else it takes the initial focus that QDialog gives the default button.
+        self.scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        inner = QWidget()
+        inner.setAutoFillBackground(False)
+        # Callers lay out and space the content through this layout, which
+        # starts with the margins and spacing the dialog's own layout has.
+        self.content = QVBoxLayout(inner)
+        self.content.setContentsMargins(margins)
+        self.content.setSpacing(spacing)
+        self.scroll.setWidget(inner)
+        outer.addWidget(self.scroll)
         self.instructions = QLabel(body)
         self.instructions.setWordWrap(True)
         self.instructions.setOpenExternalLinks(True)
@@ -266,8 +327,42 @@ class CampaignDialog(QDialog):
         qconnect(self.buttons.rejected, self.reject)
         qconnect(stop.clicked, lambda: self.done(self.STOP_REMINDERS))
 
+    def _max_height(self) -> int:
+        return self.screen().availableGeometry().height() * 9 // 10
+
+    def fit_to_content(self) -> None:
+        # adjustSize alone leaves word-wrapped labels in nested layouts short
+        # of the height they need at the final width, cutting off their last
+        # line, so size the content by its height for that width. Changes
+        # inside the scroll area don't reach the outer layout's cached hint
+        # on their own.
+        self.scroll.updateGeometry()
+        self.adjustSize()
+        width = self.width()
+        # The buttons, their spacing and the bottom margin.
+        below = self.layout().sizeHint().height() - self.scroll.sizeHint().height()
+        height = self.content.totalHeightForWidth(width) + below
+        if height > self._max_height():
+            height = self._max_height()
+            bar = self.scroll.verticalScrollBar()
+            transient = QStyle.StyleHint.SH_ScrollBar_Transient
+            if not bar.style().styleHint(transient, None, bar):
+                # Widen by a scroll bar that takes room, so the content
+                # keeps its width; an overlay one (macOS) takes none.
+                width += bar.sizeHint().width()
+        self.resize(width, height)
+
     def ask(self) -> bool:
-        self.content.addWidget(self.buttons)
+        # Line the buttons up with the content, as when they were part of it.
+        margins = self.content.contentsMargins()
+        self.buttons.setContentsMargins(margins.left(), 0, margins.right(), 0)
+        outer = self.layout()
+        outer.setContentsMargins(0, 0, 0, margins.bottom())
+        outer.setSpacing(self.content.spacing())
+        outer.addWidget(self.buttons)
+        margins.setBottom(0)
+        self.content.setContentsMargins(margins)
+        self.fit_to_content()
         profile = self.mw.pm.profile
         result = self.exec()
         if self.mw.pm.profile is not profile:
@@ -362,7 +457,7 @@ def _invite(mw: AnkiQt, campaign: Campaign) -> None:
             Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
         )
         disclosure.setVisible(expanded)
-        dialog.adjustSize()
+        dialog.fit_to_content()
 
     qconnect(transfer_button.toggled, toggle_transfer)
     details.addWidget(disclosure)
@@ -381,10 +476,56 @@ def _invite(mw: AnkiQt, campaign: Campaign) -> None:
         automatic = checked
 
     qconnect(monthly.toggled, choose)
+    public = QCheckBox(t("campaign-public"))
+    public.setObjectName("campaignPublicSharing")
+    dialog.content.addWidget(public)
+    public_help = QLabel(t("campaign-public-help"))
+    public_help.setWordWrap(True)
+    public_help.setContentsMargins(22, 0, 0, 0)
+    dialog.content.addWidget(public_help)
+    publish = mw.pm.profile.get(PUBLIC_SHARING) == CONSENT_TEXT_VERSION
+    public.setChecked(publish)
+
+    def choose_public(checked: bool) -> None:
+        nonlocal publish
+        publish = checked
+
+    qconnect(public.toggled, choose_public)
+    # Only shows an ID the collection already has; opening this never creates one.
+    campaign_id = existing_collection_id(mw.col)
+    if campaign_id is not None:
+        id_row = QWidget()
+        id_row.setObjectName("campaignIdRow")
+        id_layout = QVBoxLayout(id_row)
+        id_layout.setContentsMargins(22, 0, 0, 0)
+        id_line = QHBoxLayout()
+        id_label = QLabel(t("campaign-id", id=campaign_id))
+        id_label.setObjectName("campaignIdLabel")
+        id_label.setTextFormat(Qt.TextFormat.PlainText)
+        id_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        id_line.addWidget(id_label)
+        id_copy = QPushButton(t("campaign-id-copy"))
+        id_copy.setObjectName("campaignIdCopy")
+        id_copy.setAutoDefault(False)
+        qconnect(id_copy.clicked, lambda: QApplication.clipboard().setText(campaign_id))
+        id_line.addWidget(id_copy)
+        id_line.addStretch()
+        id_layout.addLayout(id_line)
+        id_help = QLabel(t("campaign-id-help"))
+        id_help.setObjectName("campaignIdHelp")
+        id_help.setWordWrap(True)
+        id_layout.addWidget(id_help)
+        dialog.content.addWidget(id_row)
     if dialog.ask():
         if not automatic:
             mw.pm.profile.pop(AUTO_UPLOAD, None)
             mw.pm.profile.pop(RELAY_CONSENT, None)
+        # Stored before the upload, so later scheduled uploads may proceed.
+        mw.pm.profile[CONSENT_ACCEPTED] = CONSENT_TEXT_VERSION
+        if publish:
+            mw.pm.profile[PUBLIC_SHARING] = CONSENT_TEXT_VERSION
+        else:
+            mw.pm.profile.pop(PUBLIC_SHARING, None)
         from . import transfer
 
         transfer.prepare(mw, automatic=automatic)
@@ -397,26 +538,21 @@ class SharingDialog(QDialog):
         self.mw = mw
         self.profile = mw.pm.profile
         self.models = sorted(mw.col.models.all(), key=lambda m: m["name"].casefold())
-        saved = self.profile.get(SHARING)
-        self.choices = current_choices(self.models, saved)
-        self.unconfigured = unconfigured_notetypes(self.models, saved)
+        included = included_notetypes(self.models, self.profile.get(SHARING))
         self.setWindowTitle(f"{t('fsrs-helper')}: {t('campaign-preferences')}")
-        self.resize(760, 540)
+        self.resize(460, 600)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 16)
         layout.setSpacing(14)
-        columns = QHBoxLayout()
-        columns.setSpacing(18)
-        layout.addLayout(columns, 1)
-        sidebar = QVBoxLayout()
-        columns.addLayout(sidebar, 1)
-        sidebar.setSpacing(8)
+        lists = QVBoxLayout()
+        layout.addLayout(lists, 1)
+        lists.setSpacing(8)
         decks = self.deck_list = mw.col.decks.all_names_and_ids(include_filtered=False)
         selected_decks = current_deck_ids(decks, self.profile.get(SHARED_DECKS))
         self.review_groups: Optional[Sequence[Sequence[int]]] = None
         deck_label = tr.actions_decks()
-        sidebar.addWidget(QLabel(deck_label))
+        lists.addWidget(QLabel(deck_label))
         self.decks = QListWidget()
         self.decks.setAccessibleName(deck_label)
         for deck in decks:
@@ -424,81 +560,36 @@ class SharingDialog(QDialog):
             entry.setData(Qt.ItemDataRole.UserRole, deck.id)
             entry.setCheckState(self._state(deck.id in selected_decks))
             self.decks.addItem(entry)
-        sidebar.addWidget(self.decks)
+        lists.addWidget(self.decks)
         deck_buttons = QHBoxLayout()
-        sidebar.addLayout(deck_buttons)
+        lists.addLayout(deck_buttons)
         include_decks = self._button(
             t("campaign-include-all"), deck_label, deck_buttons
         )
         exclude_decks = self._button(
             t("campaign-exclude-all"), deck_label, deck_buttons
         )
-        qconnect(include_decks.clicked, lambda: self.set_all_decks(True))
-        qconnect(exclude_decks.clicked, lambda: self.set_all_decks(False))
+        qconnect(include_decks.clicked, lambda: self.set_all(self.decks, True))
+        qconnect(exclude_decks.clicked, lambda: self.set_all(self.decks, False))
         qconnect(self.decks.itemChanged, self.update_review_count)
-        sidebar.addWidget(QLabel(t("campaign-note-types")))
+        lists.addWidget(QLabel(t("campaign-note-types")))
         self.types = QListWidget()
         self.types.setAccessibleName(t("campaign-note-types"))
         for model in self.models:
             entry = QListWidgetItem(model["name"])
             entry.setFlags(entry.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            entry.setCheckState(self._state(self.choices[str(model["id"])]["include"]))
+            entry.setData(Qt.ItemDataRole.UserRole, model["id"])
+            entry.setCheckState(self._state(model["id"] in included))
             self.types.addItem(entry)
-        sidebar.addWidget(self.types)
+        lists.addWidget(self.types)
         type_buttons = QHBoxLayout()
-        sidebar.addLayout(type_buttons)
+        lists.addLayout(type_buttons)
         self.include_types = self._button(
             t("campaign-include-all"), t("campaign-note-types"), type_buttons
         )
         self.exclude_types = self._button(
             t("campaign-exclude-all"), t("campaign-note-types"), type_buttons
         )
-
-        detail = QVBoxLayout()
-        columns.addLayout(detail, 2)
-        detail.setSpacing(7)
-        self.heading = QLabel()
-        self.heading.setTextFormat(Qt.TextFormat.PlainText)
-        font = self.heading.font()
-        font.setPointSizeF(font.pointSizeF() * 1.4)
-        font.setBold(True)
-        self.heading.setFont(font)
-        detail.addWidget(self.heading)
-
-        def section(title: str, hint: str) -> None:
-            label = QLabel(title)
-            font = label.font()
-            font.setBold(True)
-            label.setFont(font)
-            detail.addWidget(label)
-            description = QLabel(hint)
-            description.setWordWrap(True)
-            detail.addWidget(description)
-
-        detail.addSpacing(6)
-        section(t("campaign-templates"), t("campaign-template-help"))
-        self.templates = QListWidget()
-        self.templates.setAccessibleName(t("campaign-templates"))
-        detail.addWidget(self.templates, 1)
-        detail.addSpacing(7)
-        section(t("campaign-fields"), t("campaign-field-help"))
-        controls = QHBoxLayout()
-        detail.addLayout(controls)
-        self.search = QLineEdit()
-        self.search.setPlaceholderText(t("campaign-find"))
-        self.search.setClearButtonEnabled(True)
-        controls.addWidget(self.search)
-        self.include_fields = self._button(
-            t("campaign-include-all"), t("campaign-fields"), controls
-        )
-        self.exclude_fields = self._button(
-            t("campaign-exclude-all"), t("campaign-fields"), controls
-        )
-        self.fields = QListWidget()
-        self.fields.setAccessibleName(t("campaign-fields"))
-        detail.addWidget(self.fields, 3)
-        self.count = QLabel()
-        detail.addWidget(self.count)
 
         divider = QFrame()
         divider.setFrameShape(QFrame.Shape.HLine)
@@ -516,22 +607,10 @@ class SharingDialog(QDialog):
         layout.addWidget(buttons)
         qconnect(buttons.accepted, self.accept)
         qconnect(buttons.rejected, self.reject)
-        qconnect(self.types.currentRowChanged, self.show_type)
-        qconnect(self.search.textChanged, self.filter_fields)
-        qconnect(self.types.itemChanged, self.toggle_type)
-        qconnect(self.include_types.clicked, lambda: self.set_all_types(True))
-        qconnect(self.exclude_types.clicked, lambda: self.set_all_types(False))
-        qconnect(self.include_fields.clicked, lambda: self.set_visible_fields(True))
-        qconnect(self.exclude_fields.clicked, lambda: self.set_visible_fields(False))
-        qconnect(
-            self.fields.itemChanged, lambda _: self.update_choice("flds", self.fields)
-        )
-        qconnect(
-            self.templates.itemChanged,
-            lambda _: self.update_choice("tmpls", self.templates),
-        )
-        self.types.setCurrentRow(0)
-        self.types.setFocus()
+        qconnect(self.types.itemChanged, self.update_review_count)
+        qconnect(self.include_types.clicked, lambda: self.set_all(self.types, True))
+        qconnect(self.exclude_types.clicked, lambda: self.set_all(self.types, False))
+        self.decks.setFocus()
         col = mw.col
         mw.taskman.run_in_background(lambda: review_counts(col), self.on_review_counts)
 
@@ -551,58 +630,11 @@ class SharingDialog(QDialog):
         layout.addWidget(button)
         return button
 
-    def show_type(self, row: int) -> None:
-        if row < 0:
-            return
-        model = self.models[row]
-        choice = self.choices[str(model["id"])]
-        self.heading.setText(model["name"])
-        self.search.clear()
-        for group, widget in (("flds", self.fields), ("tmpls", self.templates)):
-            widget.blockSignals(True)
-            widget.clear()
-            selected = choice[group]
-            for item in model[group]:
-                key = item_key(item)
-                entry = QListWidgetItem(item["name"])
-                entry.setData(Qt.ItemDataRole.UserRole, key)
-                entry.setCheckState(self._state(key in selected))
-                widget.addItem(entry)
-            widget.blockSignals(False)
-        # Excluded types keep their remembered choices for when they are
-        # included again, but cannot be edited meanwhile.
-        for control in (
-            self.templates,
-            self.search,
-            self.include_fields,
-            self.exclude_fields,
-            self.fields,
-            self.count,
-        ):
-            control.setEnabled(choice["include"])
-        rows = min(3, self.templates.count())
-        if rows:
-            margins = self.templates.contentsMargins()
-            self.templates.setFixedHeight(
-                rows * self.templates.sizeHintForRow(0)
-                + margins.top()
-                + margins.bottom()
-                + 4
-            )
-        self.update_count()
-
-    def filter_fields(self, text: str) -> None:
-        for index in range(self.fields.count()):
-            item = self.fields.item(index)
-            item.setHidden(text.casefold() not in item.text().casefold())
-
     def update_review_count(self, *_: Any) -> None:
         if self.review_groups is None:
             return
-        selected_decks = self.checked_deck_ids()
-        selected_types = {
-            int(mid) for mid, choice in self.choices.items() if choice["include"]
-        }
+        selected_decks = self.checked_ids(self.decks)
+        selected_types = self.checked_ids(self.types)
         total = sum(
             reviews
             for home_deck_id, notetype_id, reviews in self.review_groups
@@ -610,69 +642,21 @@ class SharingDialog(QDialog):
         )
         self.reviews.setText(t("campaign-reviews-included", reviews=total))
 
-    def checked_deck_ids(self) -> set:
+    @staticmethod
+    def checked_ids(widget: QListWidget) -> Set[int]:
         checked = set()
-        for row in range(self.decks.count()):
-            item = self.decks.item(row)
+        for row in range(widget.count()):
+            item = widget.item(row)
             if item.checkState() == Qt.CheckState.Checked:
                 checked.add(item.data(Qt.ItemDataRole.UserRole))
         return checked
 
-    def set_all_decks(self, checked: bool) -> None:
-        self.decks.blockSignals(True)
-        for row in range(self.decks.count()):
-            self.decks.item(row).setCheckState(self._state(checked))
-        self.decks.blockSignals(False)
+    def set_all(self, widget: QListWidget, checked: bool) -> None:
+        widget.blockSignals(True)
+        for row in range(widget.count()):
+            widget.item(row).setCheckState(self._state(checked))
+        widget.blockSignals(False)
         self.update_review_count()
-
-    def set_include(self, row: int, include: bool) -> None:
-        model = self.models[row]
-        set_included(model, self.choices[str(model["id"])], include, self.unconfigured)
-
-    def toggle_type(self, item: QListWidgetItem) -> None:
-        row = self.types.row(item)
-        self.set_include(row, item.checkState() == Qt.CheckState.Checked)
-        self.update_review_count()
-        if row == self.types.currentRow():
-            self.show_type(row)
-
-    def set_all_types(self, include: bool) -> None:
-        self.types.blockSignals(True)
-        for row in range(self.types.count()):
-            self.set_include(row, include)
-            self.types.item(row).setCheckState(self._state(include))
-        self.types.blockSignals(False)
-        self.update_review_count()
-        self.show_type(self.types.currentRow())
-
-    def set_visible_fields(self, checked: bool) -> None:
-        self.fields.blockSignals(True)
-        for index in range(self.fields.count()):
-            item = self.fields.item(index)
-            if not item.isHidden():
-                item.setCheckState(self._state(checked))
-        self.fields.blockSignals(False)
-        self.update_choice("flds", self.fields)
-
-    def update_choice(self, group: str, widget: QListWidget) -> None:
-        mid = str(self.models[self.types.currentRow()]["id"])
-        selected = []
-        for index in range(widget.count()):
-            item = widget.item(index)
-            if item.checkState() == Qt.CheckState.Checked:
-                selected.append(item.data(Qt.ItemDataRole.UserRole))
-        self.choices[mid][group] = selected
-        self.update_count()
-
-    def update_count(self) -> None:
-        mid = str(self.models[self.types.currentRow()]["id"])
-        self.count.setText(
-            t(
-                "campaign-selected",
-                selected=len(self.choices[mid]["flds"]),
-                total=self.fields.count(),
-            )
-        )
 
     def accept(self) -> None:
         if self.mw.pm.profile is self.profile:
@@ -680,8 +664,8 @@ class SharingDialog(QDialog):
                 self.profile,
                 self.models,
                 self.deck_list,
-                self.choices,
-                self.checked_deck_ids(),
+                self.checked_ids(self.types),
+                self.checked_ids(self.decks),
             )
             self.mw.pm.save()
         super().accept()

@@ -317,10 +317,26 @@ class _Sender:
         return attempt()
 
 
-def broker_headers(collection_id: str, version: Optional[str]) -> Dict[str, str]:
-    """Headers for the broker's link and session requests. Dropbox never gets
-    them. The client name and version only label requests in the upload log."""
-    headers = {"X-Collection-ID": collection_id, "X-Campaign-Client": CLIENT_NAME}
+def broker_headers(
+    collection_id: str,
+    version: Optional[str],
+    public_sharing: bool,
+    consent_text_version: str,
+) -> Dict[str, str]:
+    """Headers for the broker's link and session requests. Dropbox and the
+    chunk requests never get them. The client name and version only label
+    requests in the upload log. The sharing header is the donor's saved answer
+    to the publication checkbox whose wording the consent text version names:
+    yes allows publication under the MIT License, no keeps the upload for
+    training only. The format header tells the broker the archive is a
+    research dataset (`.revlog`), not a collection package."""
+    headers = {
+        "X-Collection-ID": collection_id,
+        "X-Campaign-Client": CLIENT_NAME,
+        "X-Campaign-Format": "revlog",
+        "X-Campaign-Public-Sharing": "yes" if public_sharing else "no",
+        "X-Campaign-Consent-Text": consent_text_version,
+    }
     if version:
         headers["X-Campaign-Client-Version"] = version
     return headers

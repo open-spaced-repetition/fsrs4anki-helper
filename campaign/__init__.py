@@ -3,7 +3,8 @@
 Ported from the Anki-RWKV fork of Anki, which ships the same campaign. Both
 use the same profile keys and the same synced collection ID, so a collection
 donated from either keeps one donor ID. When the running Anki already provides
-the campaign, or another add-on has claimed it, this add-on registers nothing.
+the campaign, another add-on has claimed it, or Anki is older than 24.11
+(no research dataset export), this add-on registers nothing.
 
 Only `setup()` touches aqt here, so tests can import the aqt-free modules
 (`sharing`, `export`, `upload`) without a running Anki.
@@ -35,6 +36,12 @@ def setup(owner: str, helper_menu: QMenu, after: QAction) -> None:
         return
     if importlib.util.find_spec(FORK_MODULE) is not None:
         logger.info("Donation campaign provided by this Anki build")
+        return
+    from anki.collection import Collection
+
+    # The upload is Anki's research dataset export, added in Anki 24.11.
+    if not hasattr(Collection, "export_dataset_for_research"):
+        logger.info("Donation campaign needs Anki 24.11 or later")
         return
     setattr(mw, OWNER_ATTRIBUTE, owner)
     logger.info("Donation campaign provided by the %s add-on", owner)
