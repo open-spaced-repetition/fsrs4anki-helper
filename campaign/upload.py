@@ -32,6 +32,8 @@ TIMEOUT_SECONDS = 60
 # Pauses before resending a chunk after a transient failure.
 RETRY_DELAYS: Sequence[float] = (2, 10, 30)
 MAX_CHUNK_BYTES = 8 * 1024 * 1024
+# Names this client in the campaign's upload log. The broker accepts any name.
+CLIENT_NAME = "fsrs-helper"
 
 logger = logging.getLogger(__name__)
 
@@ -313,6 +315,15 @@ class _Sender:
             if self.cancelled.wait(delay):
                 raise UploadCancelled()
         return attempt()
+
+
+def broker_headers(collection_id: str, version: Optional[str]) -> Dict[str, str]:
+    """Headers for the broker's link and session requests. Dropbox never gets
+    them. The client name and version only label requests in the upload log."""
+    headers = {"X-Collection-ID": collection_id, "X-Campaign-Client": CLIENT_NAME}
+    if version:
+        headers["X-Campaign-Client-Version"] = version
+    return headers
 
 
 def send_archive(

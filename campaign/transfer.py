@@ -37,7 +37,7 @@ from .sharing import (
     current_choices,
     current_deck_ids,
 )
-from .upload import CampaignUpload
+from .upload import CampaignUpload, broker_headers
 
 if TYPE_CHECKING:
     from aqt.main import AnkiQt
@@ -62,6 +62,19 @@ def cancel_active() -> None:
     """Closing the profile or quitting must not leave an upload running."""
     if _active is not None:
         _active.cancel()
+
+
+def _addon_version(mw: AnkiQt) -> Optional[str]:
+    """The installed release, for the campaign's upload log only. The manifest
+    has no human_version, so this is usually `mod`, the time of the AnkiWeb
+    release (or of a manual install). A source checkout may have neither."""
+    manager = mw.addonManager
+    meta = manager.addonMeta(manager.addonFromModule(__name__))
+    version = meta.get("human_version")
+    if isinstance(version, str) and version:
+        return version
+    mod = meta.get("mod")
+    return f"mod-{mod}" if type(mod) is int else None
 
 
 def _next_month() -> int:
@@ -239,7 +252,7 @@ class Transfer:
         self.upload = CampaignUpload(
             self.path,
             UPLOAD_BROKER,
-            {"X-Collection-ID": self.collection_id},
+            broker_headers(self.collection_id, _addon_version(self.mw)),
             MAX_DIRECT_BYTES,
             on_progress=on_main(lambda percent: self._progress(dialog, percent)),
             on_done=on_main(self._finish),
