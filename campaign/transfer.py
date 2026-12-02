@@ -32,6 +32,7 @@ from .dialogs import (
     AUTO_UPLOAD,
     CONSENT_ACCEPTED,
     CONSENT_TEXT_VERSION,
+    PUBLIC_SHARING,
     RELAY_CONSENT,
     REMINDER,
     CampaignDialog,
@@ -274,6 +275,8 @@ class Transfer:
             broker_headers(
                 self.collection_id,
                 _addon_version(self.mw),
+                # Read now, so a scheduled upload uses the saved choice.
+                self.profile.get(PUBLIC_SHARING) == CONSENT_TEXT_VERSION,
                 CONSENT_TEXT_VERSION,
             ),
             MAX_DIRECT_BYTES,

@@ -24,7 +24,7 @@ except ImportError:
 from campaign import upload
 
 ARCHIVE = b"synthetic archive"
-CONSENT = "dx-consent-v2"
+CONSENT = "dx-consent-v3"
 
 
 def origin(handler):
@@ -128,7 +128,7 @@ class UploadCase(unittest.TestCase):
         return upload.send_archive(
             self.archive,
             broker.origin + "/v1/upload-link",
-            upload.broker_headers("donor", "26.12.1", CONSENT),
+            upload.broker_headers("donor", "26.12.1", False, CONSENT),
             direct_limit,
             progress or (lambda _: None),
             upload._Connections(Event()),
@@ -177,38 +177,47 @@ class ProtocolTests(UploadCase):
         self.assertEqual(session_headers["X-Upload-Size"], str(len(ARCHIVE)))
         self.assertEqual(progress, [47, 94, 100])
 
-    def test_license_headers_are_sent_to_the_broker_only(self):
-        for direct_limit in (100, 8):
-            with self.subTest(limit=direct_limit):
-                broker = self.serve(upload_reply())
-                self.assertTrue(
-                    upload.send_archive(
-                        self.archive,
-                        broker.origin + "/v1/upload-link",
-                        upload.broker_headers("donor", "26.12.1", CONSENT),
-                        direct_limit,
-                        lambda _: None,
-                        upload._Connections(Event()),
+    def test_sharing_headers_are_sent_to_the_broker_only(self):
+        for public, expected in ((True, "yes"), (False, "no")):
+            for direct_limit in (100, 8):
+                with self.subTest(public=public, limit=direct_limit):
+                    broker = self.serve(upload_reply())
+                    self.assertTrue(
+                        upload.send_archive(
+                            self.archive,
+                            broker.origin + "/v1/upload-link",
+                            upload.broker_headers("donor", "26.12.1", public, CONSENT),
+                            direct_limit,
+                            lambda _: None,
+                            upload._Connections(Event()),
+                        )
                     )
-                )
-                for path, headers, _ in broker.requests:
-                    if path in ("/v1/upload-link", "/v1/upload-session"):
-                        self.assertEqual(headers["X-Campaign-Public-Sharing"], "yes")
-                        self.assertEqual(headers["X-Campaign-Consent-Text"], CONSENT)
-                    else:
-                        # Dropbox and the chunk requests never get these headers.
-                        self.assertNotIn("X-Campaign-Public-Sharing", headers)
-                        self.assertNotIn("X-Campaign-Consent-Text", headers)
+                    broker_paths = ("/v1/upload-link", "/v1/upload-session")
+                    self.assertTrue(
+                        any(path in broker_paths for path in broker.paths())
+                    )
+                    for path, headers, _ in broker.requests:
+                        if path in broker_paths:
+                            self.assertEqual(
+                                headers["X-Campaign-Public-Sharing"], expected
+                            )
+                            self.assertEqual(
+                                headers["X-Campaign-Consent-Text"], CONSENT
+                            )
+                        else:
+                            # Dropbox and the chunk requests never get them.
+                            self.assertNotIn("X-Campaign-Public-Sharing", headers)
+                            self.assertNotIn("X-Campaign-Consent-Text", headers)
 
-    def test_every_upload_is_marked_for_publication(self):
+    def test_uploads_without_publication_say_no(self):
         self.assertEqual(
-            upload.broker_headers("donor", None, CONSENT),
+            upload.broker_headers("donor", None, False, CONSENT),
             {
                 "X-Collection-ID": "donor",
                 "X-Campaign-Client": "fsrs-helper",
                 "X-Campaign-Format": "revlog",
-                "X-Campaign-Public-Sharing": "yes",
-                "X-Campaign-Consent-Text": "dx-consent-v2",
+                "X-Campaign-Public-Sharing": "no",
+                "X-Campaign-Consent-Text": "dx-consent-v3",
             },
         )
 

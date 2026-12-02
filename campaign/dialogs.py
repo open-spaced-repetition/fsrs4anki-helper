@@ -69,11 +69,18 @@ if TYPE_CHECKING:
 CAMPAIGN_PAGE = "https://jschoreels.github.io/anki-rwkv/donations.html"
 STATUS_URL = "https://jschoreels.github.io/anki-rwkv/data/donations.json"
 AUTO_UPLOAD = "donationCampaignAutomaticUpload"
-# Sent with every upload: names the version of the license notice the donor
-# accepted. Bump whenever `campaign-license` changes.
-CONSENT_TEXT_VERSION = "dx-consent-v2"
-# The CONSENT_TEXT_VERSION the donor last accepted in the invitation.
+# Sent with every upload: names the wording of the publication checkbox
+# (`campaign-public` and `campaign-public-help`). The Anki-RWKV fork shows the
+# same wording and sends the same id, so keep the two in sync, and bump it
+# whenever either string changes.
+CONSENT_TEXT_VERSION = "dx-consent-v3"
+# The CONSENT_TEXT_VERSION of the invitation the donor last answered.
 CONSENT_ACCEPTED = "donationCampaignConsentText"
+# Shared with the Anki-RWKV fork: holds the CONSENT_TEXT_VERSION the donor
+# ticked to allow publication, and is absent when the box is unticked. Only
+# the current version counts as ticked, so a `True` stored by earlier fork
+# builds, or a tick of an older wording, means no publication.
+PUBLIC_SHARING = "donationCampaignPublicSharing"
 RELAY_CONSENT = "donationCampaignLargeUploadConsent"
 REMINDER = "donationCampaignReminder"
 
@@ -214,9 +221,10 @@ def check_campaign(
         def prompt() -> None:
             if _open_profile is not profile or profile.get(REMINDER, 0) != due:
                 return
-            # Version 26.11.30 shipped monthly uploads under a text saying
-            # donated files stay private: those donors must accept the
-            # license notice in the invitation before the next automatic one.
+            # An automatic upload waits until the donor has seen the current
+            # wording in the invitation, whatever they answered. This covers
+            # the 26.11.30 donors, who were told uploads stay private, and
+            # any later change of the publication wording.
             scheduled = (
                 not manual
                 and profile.get(AUTO_UPLOAD) is True
@@ -401,10 +409,21 @@ def _invite(mw: AnkiQt, campaign: Campaign) -> None:
         automatic = checked
 
     qconnect(monthly.toggled, choose)
-    license_notice = QLabel(t("campaign-license"))
-    license_notice.setObjectName("campaignLicense")
-    license_notice.setWordWrap(True)
-    dialog.content.addWidget(license_notice)
+    public = QCheckBox(t("campaign-public"))
+    public.setObjectName("campaignPublicSharing")
+    dialog.content.addWidget(public)
+    public_help = QLabel(t("campaign-public-help"))
+    public_help.setWordWrap(True)
+    public_help.setContentsMargins(22, 0, 0, 0)
+    dialog.content.addWidget(public_help)
+    publish = mw.pm.profile.get(PUBLIC_SHARING) == CONSENT_TEXT_VERSION
+    public.setChecked(publish)
+
+    def choose_public(checked: bool) -> None:
+        nonlocal publish
+        publish = checked
+
+    qconnect(public.toggled, choose_public)
     # Only shows an ID the collection already has; opening this never creates one.
     campaign_id = existing_collection_id(mw.col)
     if campaign_id is not None:
@@ -436,6 +455,10 @@ def _invite(mw: AnkiQt, campaign: Campaign) -> None:
             mw.pm.profile.pop(RELAY_CONSENT, None)
         # Stored before the upload, so later scheduled uploads may proceed.
         mw.pm.profile[CONSENT_ACCEPTED] = CONSENT_TEXT_VERSION
+        if publish:
+            mw.pm.profile[PUBLIC_SHARING] = CONSENT_TEXT_VERSION
+        else:
+            mw.pm.profile.pop(PUBLIC_SHARING, None)
         from . import transfer
 
         transfer.prepare(mw, automatic=automatic)
