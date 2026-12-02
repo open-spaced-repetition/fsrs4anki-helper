@@ -40,6 +40,9 @@ from aqt.qt import (
     QLocale,
     QMenu,
     QPushButton,
+    QScrollArea,
+    QSize,
+    QStyle,
     Qt,
     QToolButton,
     QVBoxLayout,
@@ -273,6 +276,14 @@ def _when_deck_browser_shown(mw: AnkiQt, callback: Callable[[], None]) -> None:
     gui_hooks.state_did_change.append(on_state)
 
 
+class _ScrollArea(QScrollArea):
+    def sizeHint(self) -> QSize:
+        # QScrollArea caps its hint at a few dozen lines; the dialog's natural
+        # width comes from the content's own hint instead.
+        widget = self.widget()
+        return widget.sizeHint() if widget is not None else super().sizeHint()
+
+
 class CampaignDialog(QDialog):
     STOP_REMINDERS = 2
 
@@ -281,7 +292,27 @@ class CampaignDialog(QDialog):
         self.mw = mw
         self.setWindowTitle(f"{t('fsrs-helper')}: {t('campaign-title')}")
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.content = QVBoxLayout(self)
+        # The content scrolls on short screens; the buttons stay below it.
+        outer = QVBoxLayout(self)
+        margins = outer.contentsMargins()
+        spacing = outer.spacing()
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.scroll = _ScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.viewport().setAutoFillBackground(False)
+        # Else it takes the initial focus that QDialog gives the default button.
+        self.scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        inner = QWidget()
+        inner.setAutoFillBackground(False)
+        # Callers lay out and space the content through this layout, which
+        # starts with the margins and spacing the dialog's own layout has.
+        self.content = QVBoxLayout(inner)
+        self.content.setContentsMargins(margins)
+        self.content.setSpacing(spacing)
+        self.scroll.setWidget(inner)
+        outer.addWidget(self.scroll)
         self.instructions = QLabel(body)
         self.instructions.setWordWrap(True)
         self.instructions.setOpenExternalLinks(True)
@@ -296,16 +327,41 @@ class CampaignDialog(QDialog):
         qconnect(self.buttons.rejected, self.reject)
         qconnect(stop.clicked, lambda: self.done(self.STOP_REMINDERS))
 
+    def _max_height(self) -> int:
+        return self.screen().availableGeometry().height() * 9 // 10
+
     def fit_to_content(self) -> None:
         # adjustSize alone leaves word-wrapped labels in nested layouts short
         # of the height they need at the final width, cutting off their last
-        # line, so take the layout's height for that width as well.
+        # line, so size the content by its height for that width. Changes
+        # inside the scroll area don't reach the outer layout's cached hint
+        # on their own.
+        self.scroll.updateGeometry()
         self.adjustSize()
         width = self.width()
-        self.resize(width, max(self.height(), self.layout().totalHeightForWidth(width)))
+        # The buttons, their spacing and the bottom margin.
+        below = self.layout().sizeHint().height() - self.scroll.sizeHint().height()
+        height = self.content.totalHeightForWidth(width) + below
+        if height > self._max_height():
+            height = self._max_height()
+            bar = self.scroll.verticalScrollBar()
+            transient = QStyle.StyleHint.SH_ScrollBar_Transient
+            if not bar.style().styleHint(transient, None, bar):
+                # Widen by a scroll bar that takes room, so the content
+                # keeps its width; an overlay one (macOS) takes none.
+                width += bar.sizeHint().width()
+        self.resize(width, height)
 
     def ask(self) -> bool:
-        self.content.addWidget(self.buttons)
+        # Line the buttons up with the content, as when they were part of it.
+        margins = self.content.contentsMargins()
+        self.buttons.setContentsMargins(margins.left(), 0, margins.right(), 0)
+        outer = self.layout()
+        outer.setContentsMargins(0, 0, 0, margins.bottom())
+        outer.setSpacing(self.content.spacing())
+        outer.addWidget(self.buttons)
+        margins.setBottom(0)
+        self.content.setContentsMargins(margins)
         self.fit_to_content()
         profile = self.mw.pm.profile
         result = self.exec()
