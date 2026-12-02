@@ -21,7 +21,7 @@ try:
     from anki.decks_pb2 import Deck
     from anki.stats_pb2 import Dataset
 except ImportError:
-    raise unittest.SkipTest("anki is not installed")
+    raise unittest.SkipTest("needs Anki 24.11 or later (anki.stats_pb2.Dataset)")
 
 from campaign.export import (
     COLLECTION_ID,

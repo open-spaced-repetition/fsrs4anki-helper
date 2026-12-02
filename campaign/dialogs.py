@@ -73,13 +73,15 @@ AUTO_UPLOAD = "donationCampaignAutomaticUpload"
 # (`campaign-public` and `campaign-public-help`). The Anki-RWKV fork shows the
 # same wording and sends the same id, so keep the two in sync, and bump it
 # whenever either string changes.
-CONSENT_TEXT_VERSION = "dx-consent-v3"
+CONSENT_TEXT_VERSION = "dx-consent-v4"
 # The CONSENT_TEXT_VERSION of the invitation the donor last answered.
 CONSENT_ACCEPTED = "donationCampaignConsentText"
 # Shared with the Anki-RWKV fork: holds the CONSENT_TEXT_VERSION the donor
-# ticked to allow publication, and is absent when the box is unticked. Only
-# the current version counts as ticked, so a `True` stored by earlier fork
-# builds, or a tick of an older wording, means no publication.
+# ticked to allow publication of their next uploads, and is absent when the
+# box is unticked. Each answer applies only to the uploads made under it;
+# unticking never withdraws earlier ones (withdrawal is a request to the
+# campaign). Only the current version counts as ticked, so a `True` stored by
+# earlier fork builds, or a tick of an older wording, means no publication.
 PUBLIC_SHARING = "donationCampaignPublicSharing"
 RELAY_CONSENT = "donationCampaignLargeUploadConsent"
 REMINDER = "donationCampaignReminder"

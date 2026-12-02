@@ -24,7 +24,7 @@ except ImportError:
 from campaign import upload
 
 ARCHIVE = b"synthetic archive"
-CONSENT = "dx-consent-v3"
+CONSENT = "dx-consent-v4"
 
 
 def origin(handler):
@@ -217,7 +217,7 @@ class ProtocolTests(UploadCase):
                 "X-Campaign-Client": "fsrs-helper",
                 "X-Campaign-Format": "revlog",
                 "X-Campaign-Public-Sharing": "no",
-                "X-Campaign-Consent-Text": "dx-consent-v3",
+                "X-Campaign-Consent-Text": "dx-consent-v4",
             },
         )
 

@@ -3,8 +3,9 @@
 The file is the `anki.stats_pb2.Dataset` that Anki writes with
 `Collection.export_dataset_for_research` (Anki 24.11 and later): graded and
 manual review log entries (grade, interval, previous interval, ease, answer
-time, review kind), and for cards their ID, note ID and home deck, and for
-decks their ID, parent deck and preset ID, plus the time the next day starts.
+time, review kind), and for cards their ID, note ID and home deck (and, from
+Anki 26.11, their note type ID and card template number), and for decks their
+ID, parent deck and preset ID, plus the time the next day starts.
 It holds no note text, templates, names, tags, card scheduling state or media.
 
 Only cards whose home deck is selected and whose note type is included are
