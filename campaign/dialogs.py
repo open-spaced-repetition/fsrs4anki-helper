@@ -296,8 +296,17 @@ class CampaignDialog(QDialog):
         qconnect(self.buttons.rejected, self.reject)
         qconnect(stop.clicked, lambda: self.done(self.STOP_REMINDERS))
 
+    def fit_to_content(self) -> None:
+        # adjustSize alone leaves word-wrapped labels in nested layouts short
+        # of the height they need at the final width, cutting off their last
+        # line, so take the layout's height for that width as well.
+        self.adjustSize()
+        width = self.width()
+        self.resize(width, max(self.height(), self.layout().totalHeightForWidth(width)))
+
     def ask(self) -> bool:
         self.content.addWidget(self.buttons)
+        self.fit_to_content()
         profile = self.mw.pm.profile
         result = self.exec()
         if self.mw.pm.profile is not profile:
@@ -392,7 +401,7 @@ def _invite(mw: AnkiQt, campaign: Campaign) -> None:
             Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
         )
         disclosure.setVisible(expanded)
-        dialog.adjustSize()
+        dialog.fit_to_content()
 
     qconnect(transfer_button.toggled, toggle_transfer)
     details.addWidget(disclosure)
