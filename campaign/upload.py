@@ -320,18 +320,17 @@ class _Sender:
 def broker_headers(
     collection_id: str,
     version: Optional[str],
-    public_sharing: bool,
     consent_text_version: str,
 ) -> Dict[str, str]:
     """Headers for the broker's link and session requests. Dropbox never gets
     them. The client name and version only label requests in the upload log.
-    The sharing header is the donor's saved answer: whether the campaign may
-    publish the upload as an open dataset. The consent text version names the
-    wording of the checkbox the donor saw."""
+    Every upload made with this client is published under the MIT License, so
+    the sharing header is always yes (the campaign counts a missing one as no).
+    The consent text version names the license notice the donor accepted."""
     headers = {
         "X-Collection-ID": collection_id,
         "X-Campaign-Client": CLIENT_NAME,
-        "X-Campaign-Public-Sharing": "yes" if public_sharing else "no",
+        "X-Campaign-Public-Sharing": "yes",
         "X-Campaign-Consent-Text": consent_text_version,
     }
     if version:

@@ -30,8 +30,8 @@ from aqt.utils import show_info, tooltip
 from ..i18n import t
 from .dialogs import (
     AUTO_UPLOAD,
+    CONSENT_ACCEPTED,
     CONSENT_TEXT_VERSION,
-    PUBLIC_SHARING,
     RELAY_CONSENT,
     REMINDER,
     CampaignDialog,
@@ -234,6 +234,9 @@ class Transfer:
             or profile.get(SHARED_DECKS) != self.deck_ids
             or profile.get(SHARING) != self.choices
             or (self.scheduled and profile.get(AUTO_UPLOAD) is not True)
+            or (
+                self.scheduled and profile.get(CONSENT_ACCEPTED) != CONSENT_TEXT_VERSION
+            )
         ):
             self._close()
             return
@@ -262,8 +265,6 @@ class Transfer:
             broker_headers(
                 self.collection_id,
                 _addon_version(self.mw),
-                # Read now, so a scheduled upload uses the latest saved choice.
-                profile.get(PUBLIC_SHARING) is True,
                 CONSENT_TEXT_VERSION,
             ),
             MAX_DIRECT_BYTES,
