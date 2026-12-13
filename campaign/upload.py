@@ -320,23 +320,22 @@ class _Sender:
 def broker_headers(
     collection_id: str,
     version: Optional[str],
-    public_sharing: bool,
+    public_sharing: Optional[bool],
     consent_text_version: str,
 ) -> Dict[str, str]:
     """Headers for the broker's link and session requests. Dropbox and the
     chunk requests never get them. The client name and version only label
-    requests in the upload log. The sharing header is the donor's saved answer
-    to the publication checkbox whose wording the consent text version names:
-    yes allows publication under the MIT License, no keeps the upload for
-    training only. The format header tells the broker the archive is a
-    research dataset (`.revlog`), not a collection package."""
+    requests in the upload log. Under v5 only an explicit user action
+    changes the campaign ID's publication setting. Omit the answer for
+    scheduled uploads and for "keep current permissions"."""
     headers = {
         "X-Collection-ID": collection_id,
         "X-Campaign-Client": CLIENT_NAME,
         "X-Campaign-Format": "revlog",
-        "X-Campaign-Public-Sharing": "yes" if public_sharing else "no",
         "X-Campaign-Consent-Text": consent_text_version,
     }
+    if public_sharing is not None:
+        headers["X-Campaign-Public-Sharing"] = "yes" if public_sharing else "no"
     if version:
         headers["X-Campaign-Client-Version"] = version
     return headers

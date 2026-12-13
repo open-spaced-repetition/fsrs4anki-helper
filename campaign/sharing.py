@@ -19,6 +19,21 @@ if TYPE_CHECKING:
 SHARING = "donationCampaignSharing"
 SHARED_DECKS = "donationCampaignDeckIds"
 LAST_REVIEW = "donationCampaignLastReview"
+# Keep in sync with the campaign's publication wording. The version a
+# donor saw is separate from permission to publish, which lives server-side.
+CONSENT_TEXT_VERSION = "dx-consent-v5"
+CONSENT_ACCEPTED = "donationCampaignConsentText"
+NOTICE_SEEN = "donationCampaignPublicNotice"
+
+
+def needs_public_notice(profile: Dict[str, Any], campaign_id: Optional[str]) -> bool:
+    """A local notice for returning donors, independent of upload reminders."""
+    return (
+        (campaign_id is not None or LAST_REVIEW in profile)
+        and profile.get(NOTICE_SEEN) != CONSENT_TEXT_VERSION
+        and profile.get(CONSENT_ACCEPTED) != CONSENT_TEXT_VERSION
+    )
+
 
 # Filtered study does not change a card's home deck.
 CAMPAIGN_CARDS = """select c.id as cid, c.nid, n.mid,

@@ -40,6 +40,7 @@ from aqt.qt import (
     QLocale,
     QMenu,
     QPushButton,
+    QRadioButton,
     QScrollArea,
     QSize,
     QStyle,
@@ -56,11 +57,15 @@ from requests.exceptions import RequestException
 from ..i18n import t
 from .export import existing_collection_id
 from .sharing import (
+    CONSENT_ACCEPTED,
+    CONSENT_TEXT_VERSION,
+    NOTICE_SEEN,
     SHARED_DECKS,
     SHARING,
     current_deck_ids,
     describe_sharing,
     included_notetypes,
+    needs_public_notice,
     review_counts,
     save_sharing,
 )
@@ -72,20 +77,6 @@ if TYPE_CHECKING:
 CAMPAIGN_PAGE = "https://jschoreels.github.io/anki-rwkv/donations.html"
 STATUS_URL = "https://jschoreels.github.io/anki-rwkv/data/donations.json"
 AUTO_UPLOAD = "donationCampaignAutomaticUpload"
-# Sent with every upload: names the wording of the publication checkbox
-# (`campaign-public` and `campaign-public-help`). The Anki-RWKV fork shows the
-# same wording and sends the same id, so keep the two in sync, and bump it
-# whenever either string changes.
-CONSENT_TEXT_VERSION = "dx-consent-v4"
-# The CONSENT_TEXT_VERSION of the invitation the donor last answered.
-CONSENT_ACCEPTED = "donationCampaignConsentText"
-# Shared with the Anki-RWKV fork: holds the CONSENT_TEXT_VERSION the donor
-# ticked to allow publication of their next uploads, and is absent when the
-# box is unticked. Each answer applies only to the uploads made under it;
-# unticking never withdraws earlier ones (withdrawal is a request to the
-# campaign). Only the current version counts as ticked, so a `True` stored by
-# earlier fork builds, or a tick of an older wording, means no publication.
-PUBLIC_SHARING = "donationCampaignPublicSharing"
 RELAY_CONSENT = "donationCampaignLargeUploadConsent"
 REMINDER = "donationCampaignReminder"
 
@@ -214,6 +205,12 @@ def check_campaign(
         return
     due = profile.get(REMINDER, 0)
     if not manual and (due is None or due > int_time()):
+        # A due invitation already explains the change. Otherwise show a
+        # local notice after sync, without contacting the upload service.
+        if profile_ready is not None:
+            profile_ready.add_done_callback(
+                lambda _: mw.progress.single_shot(0, lambda: _notice(mw, profile))
+            )
         return
 
     def loaded(result: Future) -> None:
@@ -261,6 +258,27 @@ def check_campaign(
         )
     else:
         mw.taskman.run_in_background(load_campaign, loaded, uses_collection=False)
+
+
+def _notice(mw: AnkiQt, profile: Dict[str, Any]) -> None:
+    if (
+        _open_profile is not profile
+        or mw.pm.profile is not profile
+        or not mw.isEnabled()
+        or mw.state != "deckBrowser"
+        or not needs_public_notice(profile, existing_collection_id(mw.col))
+    ):
+        return
+    profile[NOTICE_SEEN] = CONSENT_TEXT_VERSION
+    mw.pm.save()
+    show_info(
+        t(
+            "campaign-public-notice",
+            menu=t("campaign-helper-submenu"),
+            upload=t("campaign-upload"),
+        ),
+        parent=mw,
+    )
 
 
 def _when_deck_browser_shown(mw: AnkiQt, callback: Callable[[], None]) -> None:
@@ -476,21 +494,30 @@ def _invite(mw: AnkiQt, campaign: Campaign) -> None:
         automatic = checked
 
     qconnect(monthly.toggled, choose)
-    public = QCheckBox(t("campaign-public"))
-    public.setObjectName("campaignPublicSharing")
-    dialog.content.addWidget(public)
-    public_help = QLabel(t("campaign-public-help"))
+    # A different device may have changed the donor's permissions. Never
+    # infer an answer from a local preference or a previous upload.
+    dialog.content.addWidget(QLabel(f"<b>{escape(t('campaign-public-title'))}</b>"))
+    publish: Optional[bool] = None
+
+    def choose_public(answer: Optional[bool]) -> None:
+        nonlocal publish
+        publish = answer
+
+    for key, answer in (
+        ("campaign-public-keep", None),
+        ("campaign-public-allow", True),
+        ("campaign-public-withdraw", False),
+    ):
+        option = QRadioButton(t(key))
+        option.setChecked(answer is None)
+        qconnect(
+            option.clicked, lambda _checked=False, value=answer: choose_public(value)
+        )
+        dialog.content.addWidget(option)
+    public_help = QLabel(t("campaign-public-v5-help"))
     public_help.setWordWrap(True)
     public_help.setContentsMargins(22, 0, 0, 0)
     dialog.content.addWidget(public_help)
-    publish = mw.pm.profile.get(PUBLIC_SHARING) == CONSENT_TEXT_VERSION
-    public.setChecked(publish)
-
-    def choose_public(checked: bool) -> None:
-        nonlocal publish
-        publish = checked
-
-    qconnect(public.toggled, choose_public)
     # Only shows an ID the collection already has; opening this never creates one.
     campaign_id = existing_collection_id(mw.col)
     if campaign_id is not None:
@@ -516,19 +543,16 @@ def _invite(mw: AnkiQt, campaign: Campaign) -> None:
         id_help.setWordWrap(True)
         id_layout.addWidget(id_help)
         dialog.content.addWidget(id_row)
+    mw.pm.profile[NOTICE_SEEN] = CONSENT_TEXT_VERSION
     if dialog.ask():
         if not automatic:
             mw.pm.profile.pop(AUTO_UPLOAD, None)
             mw.pm.profile.pop(RELAY_CONSENT, None)
         # Stored before the upload, so later scheduled uploads may proceed.
         mw.pm.profile[CONSENT_ACCEPTED] = CONSENT_TEXT_VERSION
-        if publish:
-            mw.pm.profile[PUBLIC_SHARING] = CONSENT_TEXT_VERSION
-        else:
-            mw.pm.profile.pop(PUBLIC_SHARING, None)
         from . import transfer
 
-        transfer.prepare(mw, automatic=automatic)
+        transfer.prepare(mw, automatic=automatic, public_sharing=publish)
 
 
 class SharingDialog(QDialog):
