@@ -40,6 +40,7 @@ from aqt.qt import (
     QLocale,
     QMenu,
     QPushButton,
+    QRadioButton,
     QScrollArea,
     QSize,
     QStyle,
@@ -56,11 +57,15 @@ from requests.exceptions import RequestException
 from ..i18n import t
 from .export import existing_collection_id
 from .sharing import (
+    CONSENT_ACCEPTED,
+    CONSENT_TEXT_VERSION,
+    NOTICE_SEEN,
     SHARED_DECKS,
     SHARING,
     current_deck_ids,
     describe_sharing,
     included_notetypes,
+    needs_public_notice,
     review_counts,
     save_sharing,
 )
@@ -72,20 +77,6 @@ if TYPE_CHECKING:
 CAMPAIGN_PAGE = "https://jschoreels.github.io/anki-rwkv/donations.html"
 STATUS_URL = "https://jschoreels.github.io/anki-rwkv/data/donations.json"
 AUTO_UPLOAD = "donationCampaignAutomaticUpload"
-# Sent with every upload: names the wording of the publication checkbox
-# (`campaign-public` and `campaign-public-help`). The Anki-RWKV fork shows the
-# same wording and sends the same id, so keep the two in sync, and bump it
-# whenever either string changes.
-CONSENT_TEXT_VERSION = "dx-consent-v4"
-# The CONSENT_TEXT_VERSION of the invitation the donor last answered.
-CONSENT_ACCEPTED = "donationCampaignConsentText"
-# Shared with the Anki-RWKV fork: holds the CONSENT_TEXT_VERSION the donor
-# ticked to allow publication of their next uploads, and is absent when the
-# box is unticked. Each answer applies only to the uploads made under it;
-# unticking never withdraws earlier ones (withdrawal is a request to the
-# campaign). Only the current version counts as ticked, so a `True` stored by
-# earlier fork builds, or a tick of an older wording, means no publication.
-PUBLIC_SHARING = "donationCampaignPublicSharing"
 RELAY_CONSENT = "donationCampaignLargeUploadConsent"
 REMINDER = "donationCampaignReminder"
 
@@ -214,6 +205,12 @@ def check_campaign(
         return
     due = profile.get(REMINDER, 0)
     if not manual and (due is None or due > int_time()):
+        # A due invitation already explains the change. Otherwise show a
+        # local notice after sync, without contacting the upload service.
+        if profile_ready is not None:
+            profile_ready.add_done_callback(
+                lambda _: mw.progress.single_shot(0, lambda: _notice(mw, profile))
+            )
         return
 
     def loaded(result: Future) -> None:
@@ -261,6 +258,27 @@ def check_campaign(
         )
     else:
         mw.taskman.run_in_background(load_campaign, loaded, uses_collection=False)
+
+
+def _notice(mw: AnkiQt, profile: Dict[str, Any]) -> None:
+    if (
+        _open_profile is not profile
+        or mw.pm.profile is not profile
+        or not mw.isEnabled()
+        or mw.state != "deckBrowser"
+        or not needs_public_notice(profile, existing_collection_id(mw.col))
+    ):
+        return
+    profile[NOTICE_SEEN] = CONSENT_TEXT_VERSION
+    mw.pm.save()
+    show_info(
+        t(
+            "campaign-public-notice",
+            menu=t("campaign-helper-submenu"),
+            upload=t("campaign-upload"),
+        ),
+        parent=mw,
+    )
 
 
 def _when_deck_browser_shown(mw: AnkiQt, callback: Callable[[], None]) -> None:
@@ -327,6 +345,33 @@ class CampaignDialog(QDialog):
         qconnect(self.buttons.rejected, self.reject)
         qconnect(stop.clicked, lambda: self.done(self.STOP_REMINDERS))
 
+    def add_details(self, title: str, *widgets: QWidget) -> QToolButton:
+        button = QToolButton()
+        button.setText(title)
+        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        button.setStyleSheet(
+            "QToolButton { background: transparent; border: 1px solid transparent; border-radius: 3px; }"
+            "QToolButton:focus { border-color: palette(highlight); }"
+        )
+        button.setArrowType(Qt.ArrowType.RightArrow)
+        button.setCheckable(True)
+        self.content.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
+        for widget in widgets:
+            widget.hide()
+            self.content.addWidget(widget)
+
+        def toggle(expanded: bool) -> None:
+            button.setArrowType(
+                Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+            )
+            for widget in widgets:
+                widget.setVisible(expanded)
+            self.fit_to_content()
+
+        qconnect(button.toggled, toggle)
+        return button
+
     def _max_height(self) -> int:
         return self.screen().availableGeometry().height() * 9 // 10
 
@@ -338,7 +383,7 @@ class CampaignDialog(QDialog):
         # on their own.
         self.scroll.updateGeometry()
         self.adjustSize()
-        width = self.width()
+        width = max(self.width(), self.content.minimumSize().width())
         # The buttons, their spacing and the bottom margin.
         below = self.layout().sizeHint().height() - self.scroll.sizeHint().height()
         height = self.content.totalHeightForWidth(width) + below
@@ -382,11 +427,19 @@ def _link(url: str, label: str) -> str:
     return f'<a href="{escape(url, quote=True)}">{escape(label)}</a>'
 
 
+def _wrapped(text: str, indent: int = 0) -> QLabel:
+    label = QLabel(text)
+    label.setTextFormat(Qt.TextFormat.PlainText)
+    label.setWordWrap(True)
+    label.setContentsMargins(indent, 0, 0, 0)
+    return label
+
+
 def _invite(mw: AnkiQt, campaign: Campaign) -> None:
-    paragraphs = [escape(t("campaign-invitation"))]
+    status = ""
     if campaign.totals is not None:
         donors, reviews = campaign.totals
-        paragraphs.append(
+        status = (
             escape(
                 t(
                     "campaign-status",
@@ -394,18 +447,25 @@ def _invite(mw: AnkiQt, campaign: Campaign) -> None:
                     reviews_formatted=QLocale().toString(reviews),
                 )
             )
+            + " &nbsp; · &nbsp; "
         )
-    paragraphs.append(_link(CAMPAIGN_PAGE, t("campaign-details")))
     dialog = CampaignDialog(
         mw,
-        f"<h2>{escape(t('campaign-heading'))}</h2><p>"
-        + "</p><p>".join(paragraphs)
-        + "</p>",
+        f"<h2>{escape(t('campaign-heading'))}</h2>"
+        f"{escape(t('campaign-invitation'))}<br>"
+        f"{status}{_link(CAMPAIGN_PAGE, t('campaign-details') + ' ↗')}",
         t("campaign-upload"),
     )
-    dialog.setMinimumWidth(540)
+    # Highlight the action without making Enter start an upload.
+    dialog.proceed.setStyleSheet(
+        "QPushButton:enabled { background: palette(highlight); color: palette(highlighted-text);"
+        " border: 1px solid palette(highlight); border-radius: 4px; padding: 5px 12px; font-weight: bold; }"
+        "QPushButton:focus { border-color: palette(text); }"
+        "QPushButton:pressed { background: palette(mid); color: palette(text); }"
+    )
+    dialog.setMinimumWidth(580)
     dialog.content.setContentsMargins(22, 18, 22, 16)
-    dialog.content.setSpacing(12)
+    dialog.content.setSpacing(8)
 
     group = QFrame()
     group.setObjectName("campaignSharing")
@@ -417,14 +477,14 @@ def _invite(mw: AnkiQt, campaign: Campaign) -> None:
     details.setSpacing(8)
     heading = QLabel(f"<b>{escape(t('campaign-sharing'))}</b>")
     details.addWidget(heading)
-    summary = QLabel(t("campaign-summary"))
-    summary.setWordWrap(True)
-    details.addWidget(summary)
+    details.addWidget(_wrapped(t("campaign-summary-short")))
+    selection = QHBoxLayout()
+    details.addLayout(selection)
     sharing = QLabel()
     sharing.setObjectName("campaignSharingState")
     sharing.setTextFormat(Qt.TextFormat.PlainText)
     sharing.setWordWrap(True)
-    details.addWidget(sharing)
+    selection.addWidget(sharing, 1)
 
     def show_sharing() -> None:
         sharing.setText(describe_sharing(mw.col, mw.pm.profile, t))
@@ -435,39 +495,13 @@ def _invite(mw: AnkiQt, campaign: Campaign) -> None:
 
     show_sharing()
     preferences = QPushButton(t("campaign-preferences"))
-    details.addWidget(preferences, 0, Qt.AlignmentFlag.AlignLeft)
+    preferences.setAutoDefault(False)
+    selection.addWidget(preferences)
     qconnect(preferences.clicked, edit_sharing)
-    transfer_button = QToolButton()
-    transfer_button.setText(t("campaign-transfer"))
-    transfer_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-    transfer_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-    transfer_button.setStyleSheet(
-        "QToolButton { background: transparent; border: 1px solid transparent; border-radius: 3px; }"
-        "QToolButton:focus { border-color: palette(highlight); }"
-    )
-    transfer_button.setArrowType(Qt.ArrowType.RightArrow)
-    transfer_button.setCheckable(True)
-    details.addWidget(transfer_button, 0, Qt.AlignmentFlag.AlignLeft)
-    disclosure = QLabel(t("campaign-consent"))
-    disclosure.setWordWrap(True)
-    disclosure.hide()
-
-    def toggle_transfer(expanded: bool) -> None:
-        transfer_button.setArrowType(
-            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
-        )
-        disclosure.setVisible(expanded)
-        dialog.fit_to_content()
-
-    qconnect(transfer_button.toggled, toggle_transfer)
-    details.addWidget(disclosure)
     dialog.content.addWidget(group)
     monthly = QCheckBox(t("campaign-monthly"))
     dialog.content.addWidget(monthly)
-    help_text = QLabel(t("campaign-monthly-help"))
-    help_text.setWordWrap(True)
-    help_text.setContentsMargins(22, 0, 0, 0)
-    dialog.content.addWidget(help_text)
+    dialog.content.addWidget(_wrapped(t("campaign-monthly-short"), 22))
     automatic = mw.pm.profile.get(AUTO_UPLOAD) is True
     monthly.setChecked(automatic)
 
@@ -476,21 +510,31 @@ def _invite(mw: AnkiQt, campaign: Campaign) -> None:
         automatic = checked
 
     qconnect(monthly.toggled, choose)
-    public = QCheckBox(t("campaign-public"))
-    public.setObjectName("campaignPublicSharing")
-    dialog.content.addWidget(public)
-    public_help = QLabel(t("campaign-public-help"))
-    public_help.setWordWrap(True)
-    public_help.setContentsMargins(22, 0, 0, 0)
-    dialog.content.addWidget(public_help)
-    publish = mw.pm.profile.get(PUBLIC_SHARING) == CONSENT_TEXT_VERSION
-    public.setChecked(publish)
+    # A different device may have changed the donor's permissions. Never
+    # infer an answer from a local preference or a previous upload.
+    dialog.content.addWidget(QLabel(f"<b>{escape(t('campaign-public-title'))}</b>"))
+    publish: Optional[bool] = None
 
-    def choose_public(checked: bool) -> None:
+    def choose_public(answer: Optional[bool]) -> None:
         nonlocal publish
-        publish = checked
+        publish = answer
+        # Show the full scope and timing before a change can be submitted.
+        if answer is not None:
+            privacy_button.setChecked(True)
 
-    qconnect(public.toggled, choose_public)
+    for key, answer in (
+        ("campaign-public-keep", None),
+        ("campaign-public-allow", True),
+        ("campaign-public-withdraw", False),
+    ):
+        option = QRadioButton(t(key))
+        option.setChecked(answer is None)
+        qconnect(
+            option.clicked, lambda _checked=False, value=answer: choose_public(value)
+        )
+        dialog.content.addWidget(option)
+    dialog.content.addWidget(_wrapped(t("campaign-public-risk"), 22))
+    privacy: List[QWidget] = [_wrapped(t("campaign-public-v5-help"), 22)]
     # Only shows an ID the collection already has; opening this never creates one.
     campaign_id = existing_collection_id(mw.col)
     if campaign_id is not None:
@@ -501,6 +545,7 @@ def _invite(mw: AnkiQt, campaign: Campaign) -> None:
         id_line = QHBoxLayout()
         id_label = QLabel(t("campaign-id", id=campaign_id))
         id_label.setObjectName("campaignIdLabel")
+        id_label.setWordWrap(True)
         id_label.setTextFormat(Qt.TextFormat.PlainText)
         id_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         id_line.addWidget(id_label)
@@ -515,20 +560,24 @@ def _invite(mw: AnkiQt, campaign: Campaign) -> None:
         id_help.setObjectName("campaignIdHelp")
         id_help.setWordWrap(True)
         id_layout.addWidget(id_help)
-        dialog.content.addWidget(id_row)
+        privacy.append(id_row)
+    privacy_button = dialog.add_details(t("campaign-privacy"), *privacy)
+    dialog.add_details(
+        t("campaign-transfer"),
+        _wrapped(t("campaign-summary"), 22),
+        _wrapped(t("campaign-consent"), 22),
+        _wrapped(t("campaign-monthly-help"), 22),
+    )
+    mw.pm.profile[NOTICE_SEEN] = CONSENT_TEXT_VERSION
     if dialog.ask():
         if not automatic:
             mw.pm.profile.pop(AUTO_UPLOAD, None)
             mw.pm.profile.pop(RELAY_CONSENT, None)
         # Stored before the upload, so later scheduled uploads may proceed.
         mw.pm.profile[CONSENT_ACCEPTED] = CONSENT_TEXT_VERSION
-        if publish:
-            mw.pm.profile[PUBLIC_SHARING] = CONSENT_TEXT_VERSION
-        else:
-            mw.pm.profile.pop(PUBLIC_SHARING, None)
         from . import transfer
 
-        transfer.prepare(mw, automatic=automatic)
+        transfer.prepare(mw, automatic=automatic, public_sharing=publish)
 
 
 class SharingDialog(QDialog):

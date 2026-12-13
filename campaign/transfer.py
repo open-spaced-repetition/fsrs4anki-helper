@@ -30,15 +30,14 @@ from aqt.utils import show_info, tooltip
 from ..i18n import t
 from .dialogs import (
     AUTO_UPLOAD,
-    CONSENT_ACCEPTED,
-    CONSENT_TEXT_VERSION,
-    PUBLIC_SHARING,
     RELAY_CONSENT,
     REMINDER,
     CampaignDialog,
 )
 from .export import collection_id, export_campaign
 from .sharing import (
+    CONSENT_ACCEPTED,
+    CONSENT_TEXT_VERSION,
     LAST_REVIEW,
     SHARED_DECKS,
     SHARING,
@@ -90,7 +89,13 @@ def _next_month() -> int:
     return QDateTime.currentDateTime().addMonths(1).toSecsSinceEpoch()
 
 
-def prepare(mw: AnkiQt, *, automatic: bool, scheduled: bool = False) -> None:
+def prepare(
+    mw: AnkiQt,
+    *,
+    automatic: bool,
+    scheduled: bool = False,
+    public_sharing: Optional[bool] = None,
+) -> None:
     if _active is not None:
         if not scheduled:
             tooltip(t("campaign-upload-in-progress"), parent=mw)
@@ -103,7 +108,13 @@ def prepare(mw: AnkiQt, *, automatic: bool, scheduled: bool = False) -> None:
         profile[REMINDER] = _next_month()
         mw.pm.save()
         return
-    Transfer(mw, newest, automatic=automatic, scheduled=scheduled).start()
+    Transfer(
+        mw,
+        newest,
+        automatic=automatic,
+        scheduled=scheduled,
+        public_sharing=public_sharing,
+    ).start()
 
 
 class TransferDialog(QDialog):
@@ -138,13 +149,20 @@ class TransferDialog(QDialog):
 
 class Transfer:
     def __init__(
-        self, mw: AnkiQt, newest_review: int, *, automatic: bool, scheduled: bool
+        self,
+        mw: AnkiQt,
+        newest_review: int,
+        *,
+        automatic: bool,
+        scheduled: bool,
+        public_sharing: Optional[bool],
     ) -> None:
         self.mw = mw
         self.profile = mw.pm.profile
         self.newest_review = newest_review
         self.automatic = automatic
         self.scheduled = scheduled
+        self.public_sharing = None if scheduled else public_sharing
         self.directory = TemporaryDirectory(prefix="anki-donation-")
         self.path = Path(self.directory.name) / "campaign.revlog"
         self.exporting = False
@@ -275,8 +293,7 @@ class Transfer:
             broker_headers(
                 self.collection_id,
                 _addon_version(self.mw),
-                # Read now, so a scheduled upload uses the saved choice.
-                self.profile.get(PUBLIC_SHARING) == CONSENT_TEXT_VERSION,
+                self.public_sharing,
                 CONSENT_TEXT_VERSION,
             ),
             MAX_DIRECT_BYTES,

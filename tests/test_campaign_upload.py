@@ -22,9 +22,9 @@ except ImportError:
     raise unittest.SkipTest("requests is not installed")
 
 from campaign import upload
+from campaign.sharing import CONSENT_TEXT_VERSION
 
 ARCHIVE = b"synthetic archive"
-CONSENT = "dx-consent-v4"
 
 
 def origin(handler):
@@ -128,7 +128,7 @@ class UploadCase(unittest.TestCase):
         return upload.send_archive(
             self.archive,
             broker.origin + "/v1/upload-link",
-            upload.broker_headers("donor", "26.12.1", False, CONSENT),
+            upload.broker_headers("donor", "26.12.1", None, CONSENT_TEXT_VERSION),
             direct_limit,
             progress or (lambda _: None),
             upload._Connections(Event()),
@@ -178,7 +178,7 @@ class ProtocolTests(UploadCase):
         self.assertEqual(progress, [47, 94, 100])
 
     def test_sharing_headers_are_sent_to_the_broker_only(self):
-        for public, expected in ((True, "yes"), (False, "no")):
+        for public, expected in ((True, "yes"), (False, "no"), (None, None)):
             for direct_limit in (100, 8):
                 with self.subTest(public=public, limit=direct_limit):
                     broker = self.serve(upload_reply())
@@ -186,7 +186,9 @@ class ProtocolTests(UploadCase):
                         upload.send_archive(
                             self.archive,
                             broker.origin + "/v1/upload-link",
-                            upload.broker_headers("donor", "26.12.1", public, CONSENT),
+                            upload.broker_headers(
+                                "donor", "26.12.1", public, CONSENT_TEXT_VERSION
+                            ),
                             direct_limit,
                             lambda _: None,
                             upload._Connections(Event()),
@@ -199,19 +201,19 @@ class ProtocolTests(UploadCase):
                     for path, headers, _ in broker.requests:
                         if path in broker_paths:
                             self.assertEqual(
-                                headers["X-Campaign-Public-Sharing"], expected
+                                headers.get("X-Campaign-Public-Sharing"), expected
                             )
                             self.assertEqual(
-                                headers["X-Campaign-Consent-Text"], CONSENT
+                                headers["X-Campaign-Consent-Text"], "dx-consent-v5"
                             )
                         else:
                             # Dropbox and the chunk requests never get them.
                             self.assertNotIn("X-Campaign-Public-Sharing", headers)
                             self.assertNotIn("X-Campaign-Consent-Text", headers)
 
-    def test_uploads_without_publication_say_no(self):
+    def test_legacy_training_only_upload_still_says_no(self):
         self.assertEqual(
-            upload.broker_headers("donor", None, False, CONSENT),
+            upload.broker_headers("donor", None, False, "dx-consent-v4"),
             {
                 "X-Collection-ID": "donor",
                 "X-Campaign-Client": "fsrs-helper",
