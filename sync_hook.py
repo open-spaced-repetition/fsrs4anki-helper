@@ -11,8 +11,16 @@ from .schedule.reschedule import reschedule
 from .utils import *
 
 
+def post_sync_actions_enabled() -> bool:
+    config = Config()
+    config.load()
+    return config.auto_reschedule_after_sync or config.auto_disperse_after_sync
+
+
 def create_comparelog(local_rids: List[int]) -> None:
     local_rids.clear()
+    if not post_sync_actions_enabled():
+        return
     local_rids.extend([id for id in mw.col.db.list("SELECT id FROM revlog")])
 
 
@@ -114,6 +122,8 @@ def init_sync_hook():
     texts = []
 
     def on_sync_finished():
+        if not post_sync_actions_enabled():
+            return
         remote_reviewed_cids = review_cid_remote(local_rids) if local_rids else []
         modified = auto_reschedule(remote_reviewed_cids, texts)
         modified = auto_disperse(remote_reviewed_cids, texts) or modified
