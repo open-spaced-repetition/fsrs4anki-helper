@@ -1,5 +1,4 @@
 import os
-from pathlib import Path
 from anki.decks import DeckManager
 from anki.utils import ids2str
 from aqt import QDateTime, QWidget, QVBoxLayout, QLabel, QPushButton, QDateEdit
@@ -91,9 +90,7 @@ class RemedyDateRangeWidget(QWidget):
             """)
         col_set_modified()
         mw.col.set_schema_modified()
-        addon = mw.addonManager.addonFromModule(__name__)
-        user_files = Path(mw.addonManager.addonsFolder(addon)) / "user_files"
-        user_files.mkdir(parents=True, exist_ok=True)
+        user_files = user_files_dir()
         revlog_id_csv = os.path.join(user_files, f"{mw.pm.name}_hard_misuse_remedy.csv")
         with open(revlog_id_csv, "a") as f:
             f.write("\n".join(map(str, revlog_ids)) + "\n")
@@ -112,9 +109,7 @@ def remedy_hard_misuse(did):
 
 
 def undo_remedy(did):
-    addon = mw.addonManager.addonFromModule(__name__)
-    user_files = Path(mw.addonManager.addonsFolder(addon)) / "user_files"
-    user_files.mkdir(parents=True, exist_ok=True)
+    user_files = user_files_dir()
     revlog_id_csv = os.path.join(user_files, f"{mw.pm.name}_hard_misuse_remedy.csv")
     if not os.path.exists(revlog_id_csv):
         tooltip(t("undo-remedy-no-file"))

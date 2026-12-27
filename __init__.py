@@ -1,11 +1,10 @@
-from pathlib import Path
 from aqt.gui_hooks import deck_browser_will_show_options_menu, state_did_change
 from aqt import mw
 from aqt.qt import QAction, QDesktopServices, QUrl
 from aqt.utils import openLink, askUser
 from typing import Callable
 
-from .utils import get_dr
+from .utils import get_dr, user_files_dir
 
 from .dsr_state import init_dsr_status_hook
 from .sync_hook import init_sync_hook
@@ -236,10 +235,8 @@ menu_visualize = build_action(visualize_schedule, t("visualize-schedule"))
 
 
 def export_dataset(did=None):
-    addon = mw.addonManager.addonFromModule(__name__)
-    user_files = Path(mw.addonManager.addonsFolder(addon)) / "user_files"
-    user_files.mkdir(parents=True, exist_ok=True)
-    mw.col.export_dataset_for_research(f"{user_files}/{mw.pm.name}.revlog")
+    user_files = user_files_dir()
+    mw.col.export_dataset_for_research(str(user_files / f"{mw.pm.name}.revlog"))
     QDesktopServices.openUrl(QUrl.fromLocalFile(str(user_files.absolute())))
 
 

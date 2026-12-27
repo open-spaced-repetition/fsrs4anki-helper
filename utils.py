@@ -1,6 +1,8 @@
 import json
 import math
+import os
 import time
+from pathlib import Path
 from anki.decks import DeckManager
 from aqt.utils import askUser
 from typing import List
@@ -14,6 +16,22 @@ from anki.stats import (
 )
 from aqt import mw
 from datetime import date, datetime, timedelta
+
+
+def user_files_dir() -> Path:
+    addon = mw.addonManager.addonFromModule(__name__)
+    addon_user_files = Path(mw.addonManager.addonsFolder(addon)) / "user_files"
+    try:
+        addon_user_files.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    else:
+        if os.access(addon_user_files, os.W_OK):
+            return addon_user_files
+
+    profile_user_files = Path(mw.pm.profileFolder()) / "user_files"
+    profile_user_files.mkdir(parents=True, exist_ok=True)
+    return profile_user_files
 
 
 def RepresentsInt(s):
